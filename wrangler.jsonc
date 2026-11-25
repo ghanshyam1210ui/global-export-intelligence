@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "global-export-intelligence",
   "main": "./frontend/worker.ts",
-  "compatibility_date": "2026-11-26",
+  "compatibility_date": "2026-11-25",
   "workers_dev": true,
   "assets": {
     "directory": "./frontend/dist/",
