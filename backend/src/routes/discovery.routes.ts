@@ -1,0 +1,71 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../config/prisma.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import { validateBody } from '../middleware/validate.js';
+import { extractCompanyMetadataFromUrl, runBuyerDiscovery } from '../services/discovery.service.js';
+import { normalizeWebsiteUrl } from '../utils/normalize.js';
+import { BadRequestError } from '../utils/errors.js';
+
+const router = Router();
+
+const discoverySchema = z.object({
+  productName: z.string().min(2).max(150),
+  productCategory: z.string().max(120).optional(),
+  targetCountry: z.string().min(2).max(100),
+  targetCity: z.string().max(100).optional(),
+  buyerType: z
+    .enum(['IMPORTER', 'WHOLESALER', 'DISTRIBUTOR', 'RETAILER', 'MANUFACTURER', 'TRADING_COMPANY', 'PROCUREMENT_COMPANY'])
+    .optional(),
+  industry: z.string().max(120).optional(),
+  keywords: z.array(z.string()).optional(),
+  maxResults: z.number().int().min(1).max(30).optional(),
+});
+
+const extractUrlSchema = z.object({
+  url: z.string().min(4).max(500),
+});
+
+router.post('/search', requireAuth, requireRole('ADMIN', 'MEMBER'), validateBody(discoverySchema), async (req, res) => {
+  const body = req.body as z.infer<typeof discoverySchema>;
+  const result = await runBuyerDiscovery({
+    ...body,
+    userId: req.user!.id,
+  });
+
+  res.status(201).json({
+    success: true,
+    data: result,
+  });
+});
+
+router.post('/extract', requireAuth, requireRole('ADMIN', 'MEMBER'), validateBody(extractUrlSchema), async (req, res) => {
+  const { url } = req.body as z.infer<typeof extractUrlSchema>;
+  const normalized = normalizeWebsiteUrl(url);
+  if (!normalized) {
+    throw new BadRequestError('Invalid website URL');
+  }
+  const metadata = await extractCompanyMetadataFromUrl(normalized);
+  res.json({
+    success: true,
+    data: {
+      url: normalized,
+      ...metadata,
+    },
+  });
+});
+
+router.get('/history', requireAuth, async (req, res) => {
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50)));
+  const searches = await prisma.discoverySearch.findMany({
+    where: { userId: req.user!.id },
+    orderBy: { createdAt: 'desc' },
+    take: limit,
+    include: {
+      user: { select: { fullName: true, email: true } },
+    },
+  });
+  res.json({ success: true, data: searches });
+});
+
+export default router;

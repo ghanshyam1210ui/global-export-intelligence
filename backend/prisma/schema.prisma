@@ -1,0 +1,645 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================================================
+// PHASE 2: AUTHENTICATION, SESSIONS & RBAC
+// ============================================================================
+
+enum Role {
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+model User {
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  passwordHash        String
+  fullName            String
+  companyName         String?
+  role                Role      @default(MEMBER)
+  isActive            Boolean   @default(true)
+  resetTokenHash      String?
+  resetTokenExpiresAt DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  sessions          Session[]
+  buyerCrm          BuyerCRM[]
+  buyerNotes        BuyerNote[]
+  buyerActivities   BuyerActivity[]
+  discoverySearches DiscoverySearch[]
+  automations       Automation[]
+  emailTemplates    EmailTemplate[]
+  emailCampaigns    EmailCampaign[]
+  gmailConnections  GmailConnection[]
+  reports           Report[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  aiAnalyses        AIAnalysis[]
+  emailLogs         EmailLog[]
+  emailSuppressions EmailSuppression[]
+  legacyCreatedBuyers Buyer[] @relation("LegacyBuyerCreator") @ignore
+
+  @@index([email])
+  @@index([role])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ============================================================================
+// PHASE 4 & 5: BUYER DISCOVERY & COMPLETE BUYER CRM DATABASE
+// ============================================================================
+
+enum BuyerType {
+  IMPORTER
+  WHOLESALER
+  DISTRIBUTOR
+  RETAILER
+  MANUFACTURER
+  TRADING_COMPANY
+  PROCUREMENT_COMPANY
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  PARTIALLY_VERIFIED
+  UNVERIFIED
+  REJECTED
+}
+
+enum FollowUpStatus {
+  NONE
+  NEEDED
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+}
+
+model Buyer {
+  id                 String             @id @default(cuid())
+  companyName        String
+  normalizedName     String
+  website            String?
+  normalizedDomain   String?
+  country            String
+  city               String?
+  address            String?
+  businessCategory   String?
+  industry           String?
+  buyerType          BuyerType          @default(IMPORTER)
+  productsHandled    String[]           @default([])
+  businessEmail      String?
+  publicPhone        String?
+  contactPerson      String?
+  jobTitle           String?
+  linkedinUrl        String?
+  sourceUrl          String?
+  sourceProvider     String?
+  discoveryDate      DateTime           @default(now())
+  verificationStatus VerificationStatus @default(PENDING)
+  verificationNotes  String?
+  verifiedAt         DateTime?
+  // Expand-period legacy columns remain represented but are hidden from Prisma Client.
+  aiScore            Int?               @ignore
+  aiCategory         String?             @ignore
+  isFavorite         Boolean             @default(false) @ignore
+  followUpStatus     FollowUpStatus      @default(NONE) @ignore
+  followUpDate       DateTime?            @ignore
+  tags               String[]             @default([]) @ignore
+  segment            String?              @ignore
+  rawExtractedData   Json?
+  createdById        String?              @ignore
+  searchId           String?              @ignore
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  createdBy User?            @relation("LegacyBuyerCreator", fields: [createdById], references: [id], onDelete: SetNull) @ignore
+  search    DiscoverySearch? @relation("LegacyBuyerSearch", fields: [searchId], references: [id], onDelete: SetNull) @ignore
+  crmProfiles      BuyerCRM[]
+  notes            BuyerNote[]
+  activities       BuyerActivity[]
+  aiAnalyses       AIAnalysis[]
+  emailLogs        EmailLog[]
+  discoveryResults DiscoveryResult[]
+
+  @@index([normalizedName])
+  @@index([normalizedDomain])
+  @@index([country])
+  @@index([industry])
+  @@index([buyerType])
+  @@index([verificationStatus])
+  @@index([businessEmail])
+  @@index([aiScore])
+}
+
+// Restricted archive for the retired single-user Buyer fields. It is never exposed by API routes.
+model LegacyBuyerCRM {
+  id             String         @id @default(cuid())
+  buyerId        String         @unique
+  legacyOwnerId  String?
+  isFavorite     Boolean        @default(false)
+  followUpStatus FollowUpStatus @default(NONE)
+  followUpDate   DateTime?
+  tags           String[]       @default([])
+  segment        String?
+  aiScore        Int?
+  aiCategory     String?
+  archivedAt     DateTime       @default(now())
+
+  @@ignore
+}
+
+model BuyerCRM {
+  id             String         @id @default(cuid())
+  userId         String
+  buyerId        String
+  isFavorite     Boolean        @default(false)
+  followUpStatus FollowUpStatus @default(NONE)
+  followUpDate   DateTime?
+  tags           String[]       @default([])
+  segment        String?
+  aiScore        Int?
+  aiCategory     String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  buyer Buyer @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, buyerId])
+  @@index([userId, isFavorite])
+  @@index([userId, followUpStatus])
+}
+
+model BuyerNote {
+  id        String   @id @default(cuid())
+  buyerId   String
+  userId    String?
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  buyer Buyer @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  user  User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([buyerId])
+  @@index([userId, buyerId])
+}
+
+model BuyerActivity {
+  id          String   @id @default(cuid())
+  buyerId     String
+  userId      String?
+  action      String
+  description String
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  buyer Buyer @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  user  User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([buyerId])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+model DiscoverySearch {
+  id              String     @id @default(cuid())
+  userId          String?
+  productName     String
+  productCategory String?
+  targetCountry   String
+  targetCity      String?
+  buyerType       BuyerType?
+  industry        String?
+  keywords        String[]   @default([])
+  provider        String     @default("web_discovery")
+  status          String     @default("COMPLETED")
+  resultsCount    Int        @default(0)
+  duplicatesCount Int        @default(0)
+  errorMessage    String?
+  durationMs      Int?
+  createdAt       DateTime   @default(now())
+
+  user    User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  results DiscoveryResult[]
+  legacyBuyers Buyer[] @relation("LegacyBuyerSearch") @ignore
+
+  @@index([userId])
+  @@index([targetCountry])
+  @@index([createdAt])
+}
+
+model DiscoveryResult {
+  id        String   @id @default(cuid())
+  searchId  String
+  buyerId   String
+  createdAt DateTime @default(now())
+
+  search DiscoverySearch @relation(fields: [searchId], references: [id], onDelete: Cascade)
+  buyer  Buyer           @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+
+  @@unique([searchId, buyerId])
+  @@index([buyerId])
+}
+
+// ============================================================================
+// PHASE 6: AI BUYER INTELLIGENCE
+// ============================================================================
+
+model AIAnalysis {
+  id                      String   @id @default(cuid())
+  buyerId                 String
+  userId                  String?
+  modelUsed               String
+  overallScore            Int
+  scoreBand               String
+  companyRelevance        Int
+  productCompatibility    Int
+  importerSuitability     Int
+  geographicRelevance     Int
+  websiteCredibility      Int
+  contactAvailability     Int
+  evidenceQuality         Int
+  activityIndicators      Int
+  buyerSummary            String
+  businessProfile         String
+  compatibilityAnalysis   String
+  buyerCategory           String
+  potentialBuyingInterest String
+  verificationConfidence  String
+  missingInformation      String[] @default([])
+  recommendedNextAction   String
+  verifiedFacts           String[] @default([])
+  publiclyDiscoveredInfo  String[] @default([])
+  aiGeneratedAnalysis     String[] @default([])
+  unverifiedInfo          String[] @default([])
+  evidence                Json?
+  tokensUsed              Int?
+  createdAt               DateTime @default(now())
+
+  buyer Buyer @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  user  User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([buyerId])
+  @@index([overallScore])
+  @@index([userId, buyerId])
+}
+
+// ============================================================================
+// PHASE 7: AUTOMATION ENGINE (REDIS + BULLMQ)
+// ============================================================================
+
+enum AutomationStatus {
+  ACTIVE
+  PAUSED
+  STOPPED
+  COMPLETED
+  FAILED
+}
+
+enum AutomationSchedule {
+  MANUAL
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+model Automation {
+  id              String             @id @default(cuid())
+  name            String
+  userId          String?
+  productName     String
+  productCategory String?
+  targetCountry   String
+  targetCity      String?
+  buyerType       BuyerType?
+  industry        String?
+  keywords        String[]           @default([])
+  schedule        AutomationSchedule @default(MANUAL)
+  cronExpression  String?
+  status          AutomationStatus   @default(ACTIVE)
+  maxBuyersPerRun Int                @default(15)
+  runAIAnalysis   Boolean            @default(true)
+  generateReport  Boolean            @default(true)
+  lastRunAt       DateTime?
+  nextRunAt       DateTime?
+  totalRuns       Int                @default(0)
+  totalBuyers     Int                @default(0)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  user User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  runs AutomationRun[]
+
+  @@index([status])
+  @@index([userId])
+}
+
+enum RunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model AutomationRun {
+  id                String    @id @default(cuid())
+  automationId      String
+  bullJobId         String?
+  status            RunStatus @default(QUEUED)
+  currentStep       Int       @default(0)
+  totalSteps        Int       @default(12)
+  stepLabel         String    @default("Queued")
+  discoveredCount   Int       @default(0)
+  duplicatesSkipped Int       @default(0)
+  qualifiedCount    Int       @default(0)
+  reportId          String?
+  logs              Json      @default("[]")
+  errorMessage      String?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  createdAt         DateTime  @default(now())
+
+  automation Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@index([automationId])
+  @@index([status])
+}
+
+// ============================================================================
+// PHASE 8: EMAIL OUTREACH AUTOMATION (GMAIL OAUTH 2.0)
+// ============================================================================
+
+model GmailConnection {
+  id           String    @id @default(cuid())
+  userId       String    @unique
+  emailAddress String
+  accessToken  String?
+  refreshToken String?
+  tokenExpiry  DateTime?
+  isConnected  Boolean   @default(false)
+  lastSyncAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model EmailTemplate {
+  id        String   @id @default(cuid())
+  userId    String?
+  isSystem  Boolean  @default(false)
+  name      String
+  subject   String
+  bodyHtml  String
+  category  String?
+  variables String[] @default([])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  campaigns EmailCampaign[]
+
+  @@index([userId])
+}
+
+enum CampaignStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SENDING
+  COMPLETED
+  PAUSED
+  FAILED
+}
+
+model EmailCampaign {
+  id           String         @id @default(cuid())
+  userId       String?
+  templateId   String?
+  name         String
+  subject      String
+  bodyHtml     String
+  status       CampaignStatus @default(DRAFT)
+  approvedById String?
+  approvedAt   DateTime?
+  totalTargets Int            @default(0)
+  sentCount    Int            @default(0)
+  failedCount  Int            @default(0)
+  skippedCount Int            @default(0)
+  scheduledAt  DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  user     User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  template EmailTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  logs     EmailLog[]
+
+  @@index([status])
+  @@index([userId, createdAt])
+}
+
+enum EmailDeliveryStatus {
+  PENDING_APPROVAL
+  QUEUED
+  SENT_CONFIRMED
+  FAILED
+  SUPPRESSED
+  DUPLICATE_SKIPPED
+}
+
+model EmailLog {
+  id             String              @id @default(cuid())
+  campaignId     String?
+  userId         String?
+  buyerId        String
+  recipientEmail String
+  subject        String
+  status         EmailDeliveryStatus @default(PENDING_APPROVAL)
+  gmailMessageId String?
+  gmailThreadId  String?
+  errorMessage   String?
+  sentAt         DateTime?
+  followUpDueAt  DateTime?
+  createdAt      DateTime            @default(now())
+
+  campaign EmailCampaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  user     User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  buyer    Buyer          @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
+  @@index([buyerId])
+  @@index([userId])
+  @@index([recipientEmail])
+}
+
+model EmailSuppression {
+  id        String   @id @default(cuid())
+  userId    String?
+  email     String
+  reason    String   @default("UNSUBSCRIBED")
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, email])
+}
+
+// ============================================================================
+// PHASE 9: MARKET INTELLIGENCE
+// ============================================================================
+
+model MarketOpportunity {
+  id                 String   @id @default(cuid())
+  country            String
+  countryCode        String?
+  productName        String
+  productCategory    String
+  industry           String
+  opportunityScore   Int
+  demandIndicator    String
+  importTrendPercent Float?
+  marketSizeUsdM     Float?
+  tariffNotes        String?
+  competitorInsights String?
+  dataSource         String
+  sourceUrl          String?
+  dataDate           String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([country])
+  @@index([productCategory])
+  @@index([opportunityScore])
+}
+
+// ============================================================================
+// PHASE 10: REPORT GENERATION
+// ============================================================================
+
+enum ReportFormat {
+  PDF
+  XLSX
+  CSV
+}
+
+enum ReportType {
+  BUYER_DISCOVERY
+  VERIFIED_BUYERS
+  COUNTRY_WISE
+  PRODUCT_WISE
+  AI_INTELLIGENCE
+  MARKET_INTELLIGENCE
+  AUTOMATION_EXECUTION
+  EMAIL_CAMPAIGN
+}
+
+model Report {
+  id               String       @id @default(cuid())
+  userId           String?
+  title            String
+  reportType       ReportType
+  format           ReportFormat
+  filePath         String
+  fileName         String
+  fileSizeBytes    Int          @default(0)
+  searchParameters Json?
+  recordCount      Int          @default(0)
+  summary          String?
+  createdAt        DateTime     @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([reportType])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// PHASE 11 & 12: NOTIFICATIONS, INTEGRATIONS & AUDIT LOGS
+// ============================================================================
+
+enum NotificationType {
+  BUYERS_DISCOVERED
+  VERIFICATION_COMPLETED
+  AUTOMATION_COMPLETED
+  AUTOMATION_FAILED
+  REPORT_GENERATED
+  EMAIL_CAMPAIGN_STATUS
+  INTEGRATION_ERROR
+  SYSTEM
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String?
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean          @default(false)
+  link      String?
+  metadata  Json?
+  createdAt DateTime         @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+}
+
+model IntegrationConfig {
+  id           String    @id @default(cuid())
+  providerKey  String    @unique
+  displayName  String
+  category     String
+  isConfigured Boolean   @default(false)
+  isConnected  Boolean   @default(false)
+  lastTestedAt DateTime?
+  lastError    String?
+  metadata     Json?
+  updatedAt    DateTime  @updatedAt
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  resource   String
+  resourceId String?
+  ipAddress  String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}

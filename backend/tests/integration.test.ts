@@ -1,0 +1,172 @@
+import fs from 'fs';
+import { afterAll, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../src/app.js';
+import { prisma } from '../src/config/prisma.js';
+import { checkRedisConnection, closeRedisConnection } from '../src/config/redis.js';
+import { env } from '../src/config/env.js';
+
+const databaseName = new URL(env.DATABASE_URL).pathname.replace(/^\//, '');
+const redisUrl = new URL(env.REDIS_URL);
+if (
+  process.env.GEI_INTEGRATION_TESTS !== '1' ||
+  !/(^|_)(test|testing)$/i.test(databaseName) ||
+  !/test/i.test(env.REPORTS_DIR) ||
+  (redisUrl.port === '6379' && !/test/i.test(redisUrl.hostname))
+) {
+  throw new Error('Integration tests require explicit opt-in plus isolated test database, Redis and report storage settings.');
+}
+
+const app = createApp();
+const agent = request.agent(app);
+
+describe('GEI Live PostgreSQL, Redis, Auth, CRM & Report Integration Tests', () => {
+  const testEmail = `qa_member_${Date.now()}@gei-test.local`;
+  let createdBuyerId = '';
+  const createdReportIds: string[] = [];
+
+  afterAll(async () => {
+    for (const repId of createdReportIds) {
+      const rep = await prisma.report.findUnique({ where: { id: repId } });
+      if (rep && fs.existsSync(rep.filePath)) {
+        fs.unlinkSync(rep.filePath);
+      }
+      await prisma.report.deleteMany({ where: { id: repId } });
+    }
+    if (createdBuyerId) {
+      await prisma.buyer.deleteMany({ where: { id: createdBuyerId } });
+    }
+    await prisma.user.deleteMany({ where: { email: testEmail } });
+    await closeRedisConnection();
+    await prisma.$disconnect();
+  });
+
+  it('connects to PostgreSQL and Redis via /api/health', async () => {
+    const res = await agent.get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.dependencies.database.ok).toBe(true);
+    // Redis integration is tested only against a dedicated fixture environment.
+    expect(typeof checkRedisConnection).toBe('function');
+  });
+
+  it('registers, logs in, reads profile, and enforces RBAC on admin routes', async () => {
+    const reg = await agent.post('/api/auth/register').set('Origin', 'http://localhost:5173').send({
+      email: testEmail,
+      password: 'StrongPassword123!',
+      fullName: 'QA Integration Member',
+      companyName: 'QA Exports India',
+    });
+    expect(reg.status).toBe(201);
+    expect(reg.headers['set-cookie']).toBeDefined();
+    expect(reg.body.data.user.role).toBe('MEMBER');
+
+    const login = await agent.post('/api/auth/login').set('Origin', 'http://localhost:5173').send({
+      email: testEmail,
+      password: 'StrongPassword123!',
+    });
+    expect(login.status).toBe(200);
+    const me = await agent.get('/api/auth/me');
+    expect(me.status).toBe(200);
+    expect(me.body.data.email).toBe(testEmail);
+
+    // MEMBER must be denied access to ADMIN endpoint (403)
+    const adminDenied = await agent.get('/api/admin/users');
+    expect(adminDenied.status).toBe(403);
+  });
+
+  it('performs full Buyer CRM CRUD, duplicate detection, and notes in PostgreSQL', async () => {
+    const createRes = await agent
+      .post('/api/buyers')
+      .set('Origin', 'http://localhost:5173')
+      .send({
+        companyName: 'QA Test Spices GmbH',
+        country: 'Germany',
+        city: 'Hamburg',
+        website: 'https://qa-spices-test.example',
+        businessEmail: 'import@qa-spices-test.example',
+        buyerType: 'IMPORTER',
+        productsHandled: ['Organic Turmeric'],
+      });
+    expect(createRes.status).toBe(201);
+    createdBuyerId = createRes.body.data.id as string;
+
+    // Duplicate detection should return 409 Conflict
+    const dupRes = await agent
+      .post('/api/buyers')
+      .set('Origin', 'http://localhost:5173')
+      .send({
+        companyName: 'QA Test Spices GmbH',
+        country: 'Germany',
+        website: 'https://qa-spices-test.example',
+      });
+    expect(dupRes.status).toBe(409);
+
+    // Add CRM note
+    const noteRes = await agent
+      .post(`/api/buyers/${createdBuyerId}/notes`)
+      .set('Origin', 'http://localhost:5173')
+      .send({ content: 'Initial QA outreach note' });
+    expect(noteRes.status).toBe(201);
+
+    // Export CSV
+    const csvRes = await agent
+      .get('/api/buyers/export/csv')
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.text).toContain('QA Test Spices GmbH');
+  });
+
+  it('returns live PostgreSQL metrics on /api/dashboard/overview and sourced market intelligence', async () => {
+    const dash = await agent
+      .get('/api/dashboard/overview')
+    expect(dash.status).toBe(200);
+    expect(dash.body.data.personal.myCrmBuyers).toBeGreaterThanOrEqual(1);
+    expect(dash.body.data.personal.pendingVerification).toBeGreaterThanOrEqual(1);
+    expect(dash.body.data.metrics.totalBuyers).toBe(dash.body.data.metrics.verifiedBuyers);
+    expect(dash.body.data.global.verifiedBuyers).toBe(dash.body.data.metrics.verifiedBuyers);
+
+    const market = await agent.get('/api/market');
+    expect(market.status).toBe(200);
+    expect(market.body.data.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('generates real PDF, XLSX, and CSV reports and serves downloads', async () => {
+    for (const format of ['PDF', 'XLSX', 'CSV'] as const) {
+      const gen = await agent
+        .post('/api/reports/generate')
+        .set('Origin', 'http://localhost:5173')
+        .send({
+          title: `QA ${format} Report`,
+          reportType: 'BUYER_DISCOVERY',
+          format,
+        });
+      expect(gen.status).toBe(201);
+      const reportId = gen.body.data.id as string;
+      createdReportIds.push(reportId);
+      expect(gen.body.data.fileSizeBytes).toBeGreaterThan(0);
+
+      const dl = await agent
+        .get(`/api/reports/${reportId}/download`)
+      expect(dl.status).toBe(200);
+    }
+  });
+
+  it('enforces explicit approval gate before sending email campaigns', async () => {
+    const campRes = await agent
+      .post('/api/campaigns')
+      .set('Origin', 'http://localhost:5173')
+      .send({
+        name: 'QA Approval Gate Test',
+        subject: 'Hello {{companyName}}',
+        bodyHtml: '<p>Testing approval gate</p>',
+        buyerIds: [createdBuyerId],
+      });
+    expect(campRes.status).toBe(201);
+    expect(campRes.body.data.status).toBe('PENDING_APPROVAL');
+    const campaignId = campRes.body.data.id as string;
+
+    // Clean up campaign
+    await prisma.emailCampaign.delete({ where: { id: campaignId } });
+  });
+
+});

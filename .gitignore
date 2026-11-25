@@ -1,0 +1,48 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+frontend/.env
+frontend/.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+.secrets*
+secrets/
+**/secrets/
+
+# Dependencies & Build Outputs
+node_modules/
+dist/
+backend/dist/
+frontend/dist/
+*.tsbuildinfo
+
+# Generated Reports & Storage
+backend/storage/reports/
+backend/storage/reports-test/
+storage/
+
+# Verification Logs & Database Backups
+verification-artifacts/
+*.log
+npm-debug.log*
+*.dump
+*.bak
+*.sqlite
+*.db
+*backup*.sql
+
+# Keep legitimate Prisma SQL files
+!backend/prisma/migrations/**/*.sql
+!backend/prisma/validation/**/*.sql
+!backend/prisma/future_contract/**/*.sql
+
+# OS & Editor Files
+.DS_Store
+.vscode/
+.idea/

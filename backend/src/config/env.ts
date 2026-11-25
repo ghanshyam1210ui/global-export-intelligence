@@ -1,0 +1,76 @@
+import dotenv from 'dotenv';
+import crypto from 'node:crypto';
+import path from 'path';
+import { z } from 'zod';
+
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  FRONTEND_URL: z.string().default('http://localhost:5173'),
+  BACKEND_PUBLIC_URL: z.string().default('http://localhost:4000'),
+  CORS_ORIGIN: z.string().default('http://localhost:5173'),
+
+  DATABASE_URL: z.string().min(1),
+  DIRECT_URL: z.string().optional(),
+
+  REDIS_URL: z.string().default('redis://localhost:6379'),
+  REDIS_HOST: z.string().default('localhost'),
+  REDIS_PORT: z.coerce.number().int().positive().default(6379),
+  REDIS_PASSWORD: z.string().optional().default(''),
+
+  JWT_SECRET: z.string().min(16).default(crypto.randomBytes(32).toString('base64url')),
+  JWT_EXPIRES_IN: z.string().default('7d'),
+  JWT_REFRESH_SECRET: z.string().min(16).default(crypto.randomBytes(32).toString('base64url')),
+  JWT_REFRESH_EXPIRES_IN: z.string().default('30d'),
+  TOKEN_ENCRYPTION_KEY: z.string().optional().default(''),
+  BCRYPT_ROUNDS: z.coerce.number().int().min(8).max(15).default(10),
+
+  GEMINI_API_KEY: z.string().optional().default(''),
+  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+
+  GOOGLE_CLIENT_ID: z.string().optional().default(''),
+  GOOGLE_CLIENT_SECRET: z.string().optional().default(''),
+  GOOGLE_REDIRECT_URI: z.string().default('http://localhost:4000/api/integrations/gmail/callback'),
+
+  SERPER_API_KEY: z.string().optional().default(''),
+  SERPAPI_KEY: z.string().optional().default(''),
+  DISCOVERY_MAX_RESULTS_PER_RUN: z.coerce.number().int().positive().default(25),
+  DISCOVERY_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+
+  EMAIL_DAILY_LIMIT: z.coerce.number().int().positive().default(50),
+  EMAIL_RATE_LIMIT_PER_HOUR: z.coerce.number().int().positive().default(15),
+
+  SUPABASE_URL: z.string().optional().default(''),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(''),
+  SUPABASE_STORAGE_BUCKET: z.string().default('gei-reports'),
+  REPORTS_DIR: z.string().default('./storage/reports'),
+});
+
+const parsed = envSchema.safeParse(process.env);
+if (!parsed.success) {
+  console.error('Invalid environment configuration:', parsed.error.flatten().fieldErrors);
+  throw new Error('Environment validation failed');
+}
+
+export const env = parsed.data;
+
+if (env.NODE_ENV === 'production') {
+  const insecureSecrets = [
+    !process.env.JWT_SECRET,
+    !process.env.JWT_REFRESH_SECRET,
+  ];
+  if (insecureSecrets.some(Boolean)) {
+    throw new Error('Production requires explicitly configured JWT_SECRET and JWT_REFRESH_SECRET');
+  }
+}
+
+export const integrationAvailability = {
+  gemini: Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length > 0),
+  gmail: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.TOKEN_ENCRYPTION_KEY),
+  serper: Boolean(env.SERPER_API_KEY && env.SERPER_API_KEY.trim().length > 0),
+  serpapi: Boolean(env.SERPAPI_KEY && env.SERPAPI_KEY.trim().length > 0),
+  supabase: Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY),
+};
