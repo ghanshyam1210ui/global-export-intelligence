@@ -10,7 +10,7 @@ const app = createApp();
 async function bootstrap() {
   await initAutomationQueue();
 
-  const server = app.listen(env.PORT, () => {
+  const server = app.listen(env.PORT, '0.0.0.0', () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, 'Global Export Intelligence backend listening');
   });
 
