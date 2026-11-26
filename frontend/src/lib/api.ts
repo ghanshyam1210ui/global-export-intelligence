@@ -1,4 +1,5 @@
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const rawApiBase = (import.meta.env.VITE_API_URL || '/api').trim();
+const API_BASE = rawApiBase === '/' ? '/api' : rawApiBase.replace(/\/+$/, '') || '/api';
 
 export class ApiError extends Error {
   status: number;

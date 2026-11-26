@@ -52,10 +52,11 @@ export default {
       headers.set('x-forwarded-proto', 'https');
 
       try {
+        const method = request.method.toUpperCase();
         const upstream = await fetch(target.toString(), {
-          method: request.method,
+          method,
           headers,
-          body: ['GET', 'HEAD'].includes(request.method)
+          body: method === 'GET' || method === 'HEAD'
             ? undefined
             : request.body,
           redirect: 'manual',
