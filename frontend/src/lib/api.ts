@@ -1,5 +1,19 @@
-const rawApiBase = (import.meta.env.VITE_API_URL || '/api').trim();
-const API_BASE = rawApiBase === '/' ? '/api' : rawApiBase.replace(/\/+$/, '') || '/api';
+export const API_BASE = '/api';
+
+export function resolveApiBase(_rawApiUrl?: string): string {
+  return API_BASE;
+}
+
+export function buildApiUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (normalizedPath === API_BASE) {
+    return API_BASE;
+  }
+  const dedupedPath = normalizedPath.startsWith(`${API_BASE}/`)
+    ? normalizedPath.slice(API_BASE.length)
+    : normalizedPath;
+  return `${resolveApiBase(import.meta.env.VITE_API_URL)}${dedupedPath}`;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -17,7 +31,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(buildApiUrl(path), {
     ...options,
     headers,
     credentials: 'include',
@@ -44,7 +58,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
 }
 
 export async function downloadFile(path: string, fallbackName: string): Promise<void> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(buildApiUrl(path), {
     credentials: 'include',
   });
   if (!res.ok) {
