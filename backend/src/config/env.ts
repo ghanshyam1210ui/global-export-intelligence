@@ -29,7 +29,7 @@ const envSchema = z.object({
   BCRYPT_ROUNDS: z.coerce.number().int().min(8).max(15).default(10),
 
   GEMINI_API_KEY: z.string().optional().default(''),
-  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
 
   GOOGLE_CLIENT_ID: z.string().optional().default(''),
   GOOGLE_CLIENT_SECRET: z.string().optional().default(''),
@@ -39,6 +39,9 @@ const envSchema = z.object({
   SERPAPI_KEY: z.string().optional().default(''),
   DISCOVERY_MAX_RESULTS_PER_RUN: z.coerce.number().int().positive().default(25),
   DISCOVERY_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+  DISCOVERY_MIN_CONFIDENCE_SCORE: z.coerce.number().int().min(0).max(100).default(60),
+  DISCOVERY_MAX_HTML_BYTES: z.coerce.number().int().positive().default(524288),
+  DISCOVERY_CLASSIFICATION_BATCH_SIZE: z.coerce.number().int().min(1).max(20).default(8),
 
   EMAIL_DAILY_LIMIT: z.coerce.number().int().positive().default(50),
   EMAIL_RATE_LIMIT_PER_HOUR: z.coerce.number().int().positive().default(15),

@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import type { VerificationStatus } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { extractCompanyMetadataFromUrl, runBuyerDiscovery } from '../services/discovery.service.js';
+import { auditExistingDiscoveryRecords } from '../services/discovery-audit.service.js';
 import { normalizeWebsiteUrl } from '../utils/normalize.js';
 import { BadRequestError } from '../utils/errors.js';
 
@@ -55,8 +57,32 @@ router.post('/extract', requireAuth, requireRole('ADMIN', 'MEMBER'), validateBod
   });
 });
 
+const queryLimitSchema = (max: number) =>
+  z
+    .string()
+    .trim()
+    .regex(/^\d+$/, 'limit must be a positive integer')
+    .transform((val) => Number(val))
+    .refine((num) => Number.isSafeInteger(num) && num >= 1 && num <= max, {
+      message: `limit must be an integer between 1 and ${max}`,
+    });
+
+export function parseQueryLimit(rawLimit: unknown, defaultLimit: number, maxLimit: number): number {
+  if (rawLimit === undefined || rawLimit === null || rawLimit === '') {
+    return defaultLimit;
+  }
+  if (typeof rawLimit !== 'string') {
+    throw new BadRequestError(`limit must be an integer between 1 and ${maxLimit}`);
+  }
+  const parsed = queryLimitSchema(maxLimit).safeParse(rawLimit);
+  if (!parsed.success) {
+    throw new BadRequestError(parsed.error.issues[0]?.message ?? `limit must be an integer between 1 and ${maxLimit}`);
+  }
+  return parsed.data;
+}
+
 router.get('/history', requireAuth, async (req, res) => {
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50)));
+  const limit = parseQueryLimit(req.query.limit, 50, 100);
   const searches = await prisma.discoverySearch.findMany({
     where: { userId: req.user!.id },
     orderBy: { createdAt: 'desc' },
@@ -66,6 +92,25 @@ router.get('/history', requireAuth, async (req, res) => {
     },
   });
   res.json({ success: true, data: searches });
+});
+
+router.get('/audit', requireAuth, requireRole('ADMIN'), async (req, res) => {
+  const sourceProvider =
+    typeof req.query.sourceProvider === 'string' && req.query.sourceProvider.trim()
+      ? req.query.sourceProvider.trim()
+      : undefined;
+  const rawStatus = typeof req.query.verificationStatus === 'string' ? req.query.verificationStatus.trim() : undefined;
+  const validStatuses = new Set(['PENDING', 'VERIFIED', 'PARTIALLY_VERIFIED', 'UNVERIFIED', 'REJECTED']);
+  const verificationStatus = rawStatus && validStatuses.has(rawStatus) ? (rawStatus as VerificationStatus) : undefined;
+  const limit = parseQueryLimit(req.query.limit, 100, 200);
+
+  const report = await auditExistingDiscoveryRecords({
+    sourceProvider,
+    verificationStatus,
+    limit,
+  });
+
+  res.json({ success: true, data: report });
 });
 
 export default router;

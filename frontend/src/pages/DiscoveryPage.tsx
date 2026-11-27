@@ -1,21 +1,74 @@
 import React, { useEffect, useState } from 'react';
-import { Globe2, History, Search, Sparkles } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Globe2, History, Search, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+
+interface BuyerItem {
+  id: string;
+  companyName: string;
+  country: string;
+  website: string | null;
+  businessEmail: string | null;
+  publicPhone: string | null;
+  sourceUrl: string | null;
+  buyerType?: string;
+  verificationStatus?: string;
+}
+
+interface ClassifiedInfo {
+  companyName: string | null;
+  officialWebsite: string | null;
+  entityType: string;
+  buyerSuitability: string;
+  confidenceScore: number;
+  evidence: string;
+  publicInfo: string[];
+  missingInfo: string[];
+  sourceUrl: string;
+}
+
+interface QualifiedDiscoveryItem {
+  buyer: BuyerItem;
+  classification: ClassifiedInfo;
+  reviewStatus: 'QUALIFIED_BUYER' | 'POTENTIAL_BUYER_REVIEW';
+}
+
+interface ExcludedCandidate {
+  title: string;
+  companyName: string | null;
+  sourceUrl: string;
+  officialWebsite: string | null;
+  entityType: string;
+  buyerSuitability: string;
+  confidenceScore: number;
+  exclusionReason: string;
+  evidence: string;
+}
+
+interface ClassificationFailure {
+  sourceUrl: string;
+  title: string;
+  error: string;
+}
 
 interface DiscoveryResult {
   providerUsed: string;
   duplicatesCount: number;
   errorMessage: string | null;
-  buyers: Array<{
-    id: string;
-    companyName: string;
-    country: string;
-    website: string | null;
-    businessEmail: string | null;
-    publicPhone: string | null;
-    sourceUrl: string | null;
-  }>;
+  buyers: BuyerItem[];
+  qualifiedBuyers?: QualifiedDiscoveryItem[];
+  potentialBuyers?: QualifiedDiscoveryItem[];
+  excludedCandidates?: ExcludedCandidate[];
+  classificationFailures?: ClassificationFailure[];
+  counts?: {
+    rawSearchResults: number;
+    qualifiedNewBuyers: number;
+    potentialBuyersNeedingReview: number;
+    totalSavedBuyers: number;
+    excludedCount: number;
+    duplicatesCount: number;
+    classificationFailuresCount: number;
+  };
 }
 
 interface SearchHistoryItem {
@@ -43,9 +96,31 @@ interface ExtractedMeta {
   error?: string;
 }
 
+interface AuditReport {
+  readOnly: true;
+  generatedAt: string;
+  totalInspected: number;
+  flaggedCount: number;
+  byCategory: Record<string, number>;
+  records: Array<{
+    buyerId: string;
+    companyName: string;
+    website: string | null;
+    sourceUrl: string | null;
+    sourceProvider: string | null;
+    verificationStatus: string;
+    buyerType: string;
+    country: string;
+    suggestedCategory: string;
+    flags: string[];
+    recommendedAction: string;
+  }>;
+}
+
 export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'extraction' | 'history' }) {
   const { user } = useAuth();
   const canWrite = user?.role === 'ADMIN' || user?.role === 'MEMBER';
+  const isAdmin = user?.role === 'ADMIN';
   const [productName, setProductName] = useState('');
   const [productCategory, setProductCategory] = useState('');
   const [targetCountry, setTargetCountry] = useState('');
@@ -60,6 +135,10 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
   const [extractUrl, setExtractUrl] = useState('');
   const [extracted, setExtracted] = useState<ExtractedMeta | null>(null);
   const [history, setHistory] = useState<SearchHistoryItem[]>([]);
+
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
 
   const loadHistory = async () => {
     try {
@@ -122,6 +201,19 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
     }
   };
 
+  const handleRunAudit = async () => {
+    setAuditLoading(true);
+    setAuditError(null);
+    try {
+      const report = await apiRequest<AuditReport>('/discovery/audit');
+      setAuditReport(report);
+    } catch (err) {
+      setAuditError(err instanceof Error ? err.message : 'Failed to load discovery audit report');
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
   if (mode === 'extraction') {
     return (
       <div className="space-y-6">
@@ -171,7 +263,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Discovery Search History</h1>
-          <p className="text-sm text-slate-500">Your discovery search history, visible only in your workspace.</p>
+          <p className="text-sm text-slate-500">Your discovery search history, showing qualified buyers saved rather than raw search results.</p>
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
@@ -182,7 +274,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                 <th className="px-4 py-3">Target Market</th>
                 <th className="px-4 py-3">Buyer Type</th>
                 <th className="px-4 py-3">Provider</th>
-                <th className="px-4 py-3">Results</th>
+                <th className="px-4 py-3">Qualified Buyers</th>
                 <th className="px-4 py-3">Duplicates</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Date</th>
@@ -219,11 +311,30 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
     );
   }
 
+  const qualifiedItems = result?.qualifiedBuyers ?? (result?.buyers ?? []).map((buyer) => ({
+    buyer,
+    classification: {
+      companyName: buyer.companyName,
+      officialWebsite: buyer.website,
+      entityType: buyer.buyerType || 'IMPORTER',
+      buyerSuitability: 'BUYER',
+      confidenceScore: 0,
+      evidence: '',
+      publicInfo: [],
+      missingInfo: [],
+      sourceUrl: buyer.sourceUrl || '',
+    },
+    reviewStatus: 'QUALIFIED_BUYER' as const,
+  }));
+  const potentialItems = result?.potentialBuyers ?? [];
+  const excludedItems = result?.excludedCandidates ?? [];
+  const failedItems = result?.classificationFailures ?? [];
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">International Buyer Discovery</h1>
-        <p className="text-sm text-slate-500">Discover genuine importers, wholesalers, and distributors using configured web discovery providers with automatic deduplication.</p>
+        <p className="text-sm text-slate-500">Discover genuine importers, wholesalers, and distributors using AI-backed entity classification, evidence thresholds, and automatic deduplication.</p>
       </div>
 
       {canWrite && <form onSubmit={handleDiscovery} className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-white p-6 md:grid-cols-3">
@@ -320,32 +431,230 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
       {error && <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
 
       {result && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Sparkles className="h-4 w-4 text-blue-600" />
-              Discovered {result.buyers.length} new buyers via <span className="font-mono">{result.providerUsed}</span>
-            </div>
-            <span className="text-xs text-slate-500">{result.duplicatesCount} duplicates skipped</span>
-          </div>
-          {result.errorMessage && <div className="rounded bg-amber-50 p-2 text-xs text-amber-800">{result.errorMessage}</div>}
-          <div className="divide-y divide-slate-100">
-            {result.buyers.map((b) => (
-              <div key={b.id} className="flex flex-col justify-between gap-2 py-3 sm:flex-row sm:items-center">
-                <div>
-                  <div className="font-semibold text-slate-900">{b.companyName}</div>
-                  <div className="text-xs text-slate-500">
-                    {b.country} • {b.businessEmail || 'No public email'} • {b.publicPhone || 'No public phone'}
-                  </div>
-                </div>
-                {b.website && (
-                  <a href={b.website} target="_blank" rel="noreferrer" className="text-xs font-medium text-blue-600 hover:underline">
-                    {b.website}
-                  </a>
+        <div className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Sparkles className="h-4 w-4 text-blue-600" />
+                Discovered {result.buyers.length} new buyers via <span className="font-mono">{result.providerUsed}</span>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
+                  {qualifiedItems.length} qualified
+                </span>
+                <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-700">
+                  {potentialItems.length} potential review
+                </span>
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-700">
+                  {excludedItems.length} excluded
+                </span>
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
+                  {result.duplicatesCount} duplicates skipped
+                </span>
+                {failedItems.length > 0 && (
+                  <span className="rounded-full bg-rose-50 px-2.5 py-0.5 font-medium text-rose-700">
+                    {failedItems.length} classification failures
+                  </span>
                 )}
               </div>
-            ))}
+            </div>
+
+            {result.errorMessage && (
+              <div className="rounded bg-amber-50 p-2 text-xs text-amber-800">{result.errorMessage}</div>
+            )}
+
+            {qualifiedItems.length > 0 && (
+              <div className="space-y-2">
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Newly Qualified Buyer Candidates ({qualifiedItems.length})
+                </h2>
+                <div className="divide-y divide-slate-100 rounded-lg border border-slate-100">
+                  {qualifiedItems.map(({ buyer, classification }) => (
+                    <div key={buyer.id} className="flex flex-col justify-between gap-2 p-3 sm:flex-row sm:items-center">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">{buyer.companyName}</span>
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                            {classification.entityType}
+                          </span>
+                          {classification.confidenceScore > 0 && (
+                            <span className="text-[11px] text-slate-500">
+                              Confidence: {classification.confidenceScore}/100
+                            </span>
+                          )}
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">
+                            PENDING
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {buyer.country} • {buyer.businessEmail || 'No public email'} • {buyer.publicPhone || 'No public phone'}
+                        </div>
+                        {classification.evidence && (
+                          <p className="mt-1 text-xs text-slate-600">{classification.evidence}</p>
+                        )}
+                      </div>
+                      {buyer.website && (
+                        <a href={buyer.website} target="_blank" rel="noreferrer" className="text-xs font-medium text-blue-600 hover:underline">
+                          {buyer.website}
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {potentialItems.length > 0 && (
+              <div className="space-y-2">
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-700">
+                  <AlertTriangle className="h-4 w-4" />
+                  Potential Buyers Needing Review ({potentialItems.length})
+                </h2>
+                <div className="divide-y divide-amber-100 rounded-lg border border-amber-200 bg-amber-50/30">
+                  {potentialItems.map(({ buyer, classification }) => (
+                    <div key={buyer.id} className="flex flex-col justify-between gap-2 p-3 sm:flex-row sm:items-center">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">{buyer.companyName}</span>
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                            {classification.entityType} • POTENTIAL_BUYER
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            Confidence: {classification.confidenceScore}/100
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {buyer.country} • {buyer.businessEmail || 'No public email'} • {buyer.publicPhone || 'No public phone'}
+                        </div>
+                        {classification.evidence && (
+                          <p className="mt-1 text-xs text-slate-600">{classification.evidence}</p>
+                        )}
+                      </div>
+                      {buyer.website && (
+                        <a href={buyer.website} target="_blank" rel="noreferrer" className="text-xs font-medium text-blue-600 hover:underline">
+                          {buyer.website}
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {excludedItems.length > 0 && (
+              <div className="space-y-2">
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  <XCircle className="h-4 w-4" />
+                  Excluded Suppliers, Directories & Non-Buyers ({excludedItems.length})
+                </h2>
+                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/50">
+                  {excludedItems.map((item, idx) => (
+                    <div key={`${item.sourceUrl}-${idx}`} className="p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-800">
+                          {item.companyName || item.title}
+                          <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                            {item.entityType}
+                          </span>
+                          <span className="ml-1 text-[11px] text-slate-500">
+                            ({item.confidenceScore}/100)
+                          </span>
+                        </div>
+                        <a href={item.sourceUrl} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
+                          Source URL
+                        </a>
+                      </div>
+                      <div className="mt-1 font-medium text-rose-700">{item.exclusionReason}</div>
+                      {item.evidence && <div className="mt-0.5 text-slate-500">{item.evidence}</div>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {failedItems.length > 0 && (
+              <div className="space-y-2">
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-rose-700">
+                  <ShieldAlert className="h-4 w-4" />
+                  Classification Failures — Not Saved ({failedItems.length})
+                </h2>
+                <div className="divide-y divide-rose-100 rounded-lg border border-rose-200 bg-rose-50/40">
+                  {failedItems.map((f, idx) => (
+                    <div key={`${f.sourceUrl}-${idx}`} className="p-3 text-xs">
+                      <div className="font-semibold text-slate-800">{f.title}</div>
+                      <div className="text-rose-700">{f.error}</div>
+                      <a href={f.sourceUrl} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
+                        {f.sourceUrl}
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
+        </div>
+      )}
+
+      {isAdmin && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">Administrator Read-Only Discovery Audit</h2>
+              <p className="text-xs text-slate-500">
+                Inspect existing unverified/pending buyer records to flag likely suppliers, directories, or data providers without modifying production data.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleRunAudit}
+              disabled={auditLoading}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              {auditLoading ? 'Auditing...' : 'Run Read-Only Audit'}
+            </button>
+          </div>
+
+          {auditError && <div className="rounded bg-rose-50 p-2 text-xs text-rose-700">{auditError}</div>}
+
+          {auditReport && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-3 text-xs text-slate-600">
+                <span>Inspected: <strong>{auditReport.totalInspected}</strong></span>
+                <span>Flagged: <strong className="text-amber-700">{auditReport.flaggedCount}</strong></span>
+                <span>Directories: <strong>{auditReport.byCategory.DIRECTORY ?? 0}</strong></span>
+                <span>Data Providers: <strong>{auditReport.byCategory.DATA_PROVIDER ?? 0}</strong></span>
+                <span>Suppliers/Mfrs: <strong>{auditReport.byCategory.SUPPLIER_OR_MANUFACTURER ?? 0}</strong></span>
+              </div>
+
+              {auditReport.records.length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase">
+                      <tr>
+                        <th className="px-3 py-2">Company</th>
+                        <th className="px-3 py-2">Provider</th>
+                        <th className="px-3 py-2">Suggested Category</th>
+                        <th className="px-3 py-2">Recommended Action</th>
+                        <th className="px-3 py-2">Flags</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {auditReport.records.map((rec) => (
+                        <tr key={rec.buyerId}>
+                          <td className="px-3 py-2 font-medium text-slate-900">{rec.companyName}</td>
+                          <td className="px-3 py-2 font-mono">{rec.sourceProvider || 'unknown'}</td>
+                          <td className="px-3 py-2">{rec.suggestedCategory}</td>
+                          <td className="px-3 py-2">{rec.recommendedAction}</td>
+                          <td className="px-3 py-2 text-slate-600">{rec.flags.join(' ')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

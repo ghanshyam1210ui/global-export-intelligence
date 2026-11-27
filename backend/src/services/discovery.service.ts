@@ -11,6 +11,18 @@ import {
   normalizeWebsiteUrl,
 } from '../utils/normalize.js';
 import { safeFetchPublicUrl } from '../utils/safe-fetch.js';
+import {
+  classifySearchCandidatesBatch,
+  evaluateBuyerQualification,
+  isDataProviderHost,
+  isDirectoryHost,
+  isLikelyArticleOrCategoryPage,
+  isSocialOrMarketplaceHost,
+  isThirdPartyListingHost,
+  type ClassificationFailure,
+  type ClassificationInputItem,
+  type ClassifiedCandidate,
+} from './discovery-classifier.service.js';
 
 export interface DiscoveryQueryInput {
   productName: string;
@@ -44,6 +56,24 @@ export interface DiscoveredCandidate {
   rawExtractedData?: Record<string, unknown>;
 }
 
+export interface ExcludedDiscoveryCandidate {
+  title: string;
+  companyName: string | null;
+  sourceUrl: string;
+  officialWebsite: string | null;
+  entityType: string;
+  buyerSuitability: string;
+  confidenceScore: number;
+  exclusionReason: string;
+  evidence: string;
+}
+
+export interface QualifiedDiscoveryItem {
+  buyer: Awaited<ReturnType<typeof prisma.buyer.create>>;
+  classification: ClassifiedCandidate;
+  reviewStatus: 'QUALIFIED_BUYER' | 'POTENTIAL_BUYER_REVIEW';
+}
+
 interface SearchResultItem {
   title: string;
   url: string;
@@ -55,21 +85,6 @@ interface DiscoveryProvider {
   isConfigured(): boolean;
   search(query: string, limit: number): Promise<SearchResultItem[]>;
 }
-
-const EXCLUDED_DOMAINS = new Set([
-  'facebook.com',
-  'instagram.com',
-  'twitter.com',
-  'x.com',
-  'youtube.com',
-  'wikipedia.org',
-  'reddit.com',
-  'pinterest.com',
-  'amazon.com',
-  'alibaba.com',
-  'indiamart.com',
-  'tradeindia.com',
-]);
 
 class SerperDiscoveryProvider implements DiscoveryProvider {
   name = 'serper';
@@ -144,7 +159,7 @@ class PublicWebDiscoveryProvider implements DiscoveryProvider {
     if (!res.ok) {
       throw new Error(`Public search HTTP ${res.status}`);
     }
-    const html = await res.text();
+    const html = await readLimitedResponseText(res, env.DISCOVERY_MAX_HTML_BYTES);
     const $ = cheerio.load(html);
     const results: SearchResultItem[] = [];
 
@@ -174,9 +189,49 @@ class PublicWebDiscoveryProvider implements DiscoveryProvider {
   }
 }
 
+async function readLimitedResponseText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    return (await res.text()).slice(0, maxBytes);
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+
+      const remaining = maxBytes - totalBytes;
+      if (remaining <= 0) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        totalBytes += remaining;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+
+      chunks.push(value);
+      totalBytes += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf-8');
+}
+
 export async function extractCompanyMetadataFromUrl(url: string): Promise<{
   title: string | null;
+  siteName: string | null;
   description: string | null;
+  pageTextExcerpt: string | null;
   emails: string[];
   phones: string[];
   linkedinUrl: string | null;
@@ -193,28 +248,51 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
     });
 
     if (!res.ok) {
-      return { title: null, description: null, emails: [], phones: [], linkedinUrl: null, httpStatus: res.status };
+      return {
+        title: null,
+        siteName: null,
+        description: null,
+        pageTextExcerpt: null,
+        emails: [],
+        phones: [],
+        linkedinUrl: null,
+        httpStatus: res.status,
+      };
     }
 
     const contentType = res.headers.get('content-type') ?? '';
     if (!contentType.includes('text/html')) {
-      return { title: null, description: null, emails: [], phones: [], linkedinUrl: null, httpStatus: res.status };
+      return {
+        title: null,
+        siteName: null,
+        description: null,
+        pageTextExcerpt: null,
+        emails: [],
+        phones: [],
+        linkedinUrl: null,
+        httpStatus: res.status,
+      };
     }
 
-    const html = (await res.text()).slice(0, 250_000);
+    const html = await readLimitedResponseText(res, env.DISCOVERY_MAX_HTML_BYTES);
     const $ = cheerio.load(html);
 
     const title = $('title').first().text().trim() || $('meta[property="og:title"]').attr('content')?.trim() || null;
+    const siteName = $('meta[property="og:site_name"]').attr('content')?.trim() || null;
     const description =
       $('meta[name="description"]').attr('content')?.trim() ||
       $('meta[property="og:description"]').attr('content')?.trim() ||
       null;
 
-    const text = $('body').text();
+    // Strip scripts/styles before extracting visible text excerpt and contacts
+    $('script, style, noscript').remove();
+    const rawBodyText = $('body').text();
+    const pageTextExcerpt = rawBodyText.replace(/\s+/g, ' ').trim().slice(0, 1500) || null;
+
     const mailtoEmails = $('a[href^="mailto:"]')
       .map((_, el) => $(el).attr('href')?.replace(/^mailto:/i, '').split('?')[0])
       .get();
-    const regexEmails = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) ?? [];
+    const regexEmails = rawBodyText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) ?? [];
 
     const uniqueEmails = Array.from(
       new Set(
@@ -239,7 +317,9 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
 
     return {
       title,
+      siteName,
       description,
+      pageTextExcerpt,
       emails: uniqueEmails,
       phones: uniquePhones,
       linkedinUrl,
@@ -248,7 +328,9 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
   } catch (err) {
     return {
       title: null,
+      siteName: null,
       description: null,
+      pageTextExcerpt: null,
       emails: [],
       phones: [],
       linkedinUrl: null,
@@ -301,6 +383,50 @@ export async function findDuplicateBuyer(candidate: {
   });
 }
 
+const DIRECT_COMPANY_ENTITY_TYPES = new Set([
+  'IMPORTER',
+  'DISTRIBUTOR',
+  'WHOLESALER',
+  'RETAILER',
+  'MANUFACTURER',
+]);
+
+export function resolveOfficialWebsite(
+  candidate: ClassifiedCandidate,
+  sourceUrl: string,
+  sourceTitle: string,
+  meta: {
+    siteName: string | null;
+    emails: string[];
+    httpStatus: number | null;
+  } | null,
+): string | null {
+  if (candidate.officialWebsite) {
+    return candidate.officialWebsite;
+  }
+  if (!candidate.companyName || isThirdPartyListingHost(sourceUrl) || candidate.isGenericOrArticlePage || isLikelyArticleOrCategoryPage(sourceUrl, sourceTitle)) {
+    return null;
+  }
+  if (!DIRECT_COMPANY_ENTITY_TYPES.has(candidate.entityType)) {
+    return null;
+  }
+  if (!meta || meta.httpStatus === null || meta.httpStatus < 200 || meta.httpStatus >= 400) {
+    return null;
+  }
+  const domain = extractDomain(sourceUrl);
+  if (!domain) return null;
+
+  const domainStem = domain.split('.')[0]?.replace(/[^a-z0-9]/g, '') ?? '';
+  const companyTokens = normalizeCompanyName(candidate.companyName)
+    .split(' ')
+    .filter((t) => t.length >= 3);
+  const domainMatchesCompany = domainStem.length >= 3 && companyTokens.some((t) => domainStem.includes(t) || t.includes(domainStem));
+  const siteNameMatchesCompany =
+    Boolean(meta.siteName) && normalizeCompanyName(meta.siteName!) === normalizeCompanyName(candidate.companyName);
+
+  return domainMatchesCompany || siteNameMatchesCompany ? sourceUrl : null;
+}
+
 export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   if (!input.userId) throw new Error('Discovery requires an authenticated user workspace');
   const startedAt = Date.now();
@@ -335,28 +461,137 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     }
   }
 
-  const filtered = searchResults.filter((item) => {
+  const excludedCandidates: ExcludedDiscoveryCandidate[] = [];
+  const candidatesToClassify: Array<{
+    item: SearchResultItem;
+    cleanUrl: string;
+    meta: Awaited<ReturnType<typeof extractCompanyMetadataFromUrl>> | null;
+    classificationInput: ClassificationInputItem;
+  }> = [];
+
+  for (const item of searchResults) {
+    const cleanUrl = normalizeWebsiteUrl(item.url);
     const domain = extractDomain(item.url);
-    return domain && !EXCLUDED_DOMAINS.has(domain);
-  });
+    if (!cleanUrl || !domain) continue;
+
+    if (isSocialOrMarketplaceHost(cleanUrl)) {
+      excludedCandidates.push({
+        title: item.title,
+        companyName: null,
+        sourceUrl: item.url,
+        officialWebsite: null,
+        entityType: 'DIRECTORY',
+        buyerSuitability: 'NOT_A_BUYER',
+        confidenceScore: 0,
+        exclusionReason: 'Excluded: Social media or consumer marketplace domain.',
+        evidence: `Domain ${domain} is a social/marketplace platform, not a B2B buyer website.`,
+      });
+      continue;
+    }
+
+    const knownDirectory = isDirectoryHost(cleanUrl);
+    const knownDataProvider = isDataProviderHost(cleanUrl);
+
+    // Do not extract emails/phones from directories or data providers to avoid attributing third-party contacts to a buyer
+    const meta =
+      knownDirectory || knownDataProvider
+        ? null
+        : await extractCompanyMetadataFromUrl(cleanUrl);
+
+    const index = candidatesToClassify.length;
+    candidatesToClassify.push({
+      item,
+      cleanUrl,
+      meta,
+      classificationInput: {
+        index,
+        title: item.title,
+        sourceUrl: item.url,
+        snippet: item.snippet,
+        pageTitle: meta?.title ?? null,
+        pageDescription: meta?.description ?? null,
+        pageTextExcerpt: meta?.pageTextExcerpt ?? null,
+        siteName: meta?.siteName ?? null,
+        isKnownDirectoryHost: knownDirectory,
+        isKnownDataProviderHost: knownDataProvider,
+      },
+    });
+  }
+
+  const { classified, failures: classificationFailures } = await classifySearchCandidatesBatch(
+    candidatesToClassify.map((c) => c.classificationInput),
+    {
+      productName: input.productName,
+      targetCountry: input.targetCountry,
+      targetCity: input.targetCity,
+      buyerType: input.buyerType,
+      industry: input.industry,
+    },
+  );
 
   const savedBuyers = [];
+  const qualifiedBuyers: QualifiedDiscoveryItem[] = [];
+  const potentialBuyers: QualifiedDiscoveryItem[] = [];
   const resultBuyerIds: string[] = [];
   let duplicatesCount = 0;
 
-  for (const item of filtered) {
-    const domain = extractDomain(item.url);
-    const cleanUrl = normalizeWebsiteUrl(item.url);
-    const meta = cleanUrl ? await extractCompanyMetadataFromUrl(cleanUrl) : null;
+  for (const entry of candidatesToClassify) {
+    const idx = entry.classificationInput.index;
+    const classifiedCandidate = classified.get(idx);
+    if (!classifiedCandidate) {
+      // Failed classification — already recorded in classificationFailures; never promote to Buyer
+      continue;
+    }
 
-    const rawTitle = meta?.title || item.title;
-    const companyName = rawTitle.split(/[\|\-–—:]/)[0].trim().slice(0, 140) || domain || 'Unknown Company';
-    const businessEmail = meta?.emails[0] ?? null;
-    const publicPhone = meta?.phones[0] ?? null;
+    // Deterministic guard against generic article/category URLs
+    if (!classifiedCandidate.isGenericOrArticlePage && isLikelyArticleOrCategoryPage(entry.item.url, entry.item.title)) {
+      classifiedCandidate.isGenericOrArticlePage = true;
+    }
+
+    const decision = evaluateBuyerQualification(
+      classifiedCandidate,
+      env.DISCOVERY_MIN_CONFIDENCE_SCORE,
+      input.buyerType ?? 'IMPORTER',
+    );
+    if (!decision.qualified || !classifiedCandidate.companyName) {
+      excludedCandidates.push({
+        title: entry.item.title,
+        companyName: classifiedCandidate.companyName,
+        sourceUrl: entry.item.url,
+        officialWebsite: classifiedCandidate.officialWebsite,
+        entityType: classifiedCandidate.entityType,
+        buyerSuitability: classifiedCandidate.buyerSuitability,
+        confidenceScore: classifiedCandidate.confidenceScore,
+        exclusionReason: decision.exclusionReason ?? 'Excluded by buyer qualification rules.',
+        evidence: classifiedCandidate.evidence,
+      });
+      continue;
+    }
+
+    // Determine official website: only fall back when independent domain-to-company evidence exists
+    const officialWebsite = resolveOfficialWebsite(
+      classifiedCandidate,
+      entry.cleanUrl,
+      entry.item.title,
+      entry.meta,
+    );
+    const officialDomain = extractDomain(officialWebsite);
+
+    // Extract contact metadata only from the official company website (never from a directory/listing)
+    let officialMeta = entry.meta;
+    if (officialWebsite && officialWebsite !== entry.cleanUrl) {
+      officialMeta = await extractCompanyMetadataFromUrl(officialWebsite);
+    } else if (!officialWebsite) {
+      officialMeta = null;
+    }
+
+    const companyName = classifiedCandidate.companyName.trim().slice(0, 140);
+    const businessEmail = officialMeta?.emails[0] ?? null;
+    const publicPhone = officialMeta?.phones[0] ?? null;
 
     const dup = await findDuplicateBuyer({
       companyName,
-      website: cleanUrl,
+      website: officialWebsite,
       businessEmail,
       userId: input.userId,
     });
@@ -365,7 +600,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       duplicatesCount++;
       await prisma.buyerCRM.upsert({
         where: { userId_buyerId: { userId: input.userId, buyerId: dup.id } },
-        update: {}, create: { userId: input.userId, buyerId: dup.id },
+        update: {},
+        create: { userId: input.userId, buyerId: dup.id },
       });
       resultBuyerIds.push(dup.id);
       continue;
@@ -375,26 +611,36 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       data: {
         companyName,
         normalizedName: normalizeCompanyName(companyName),
-        website: cleanUrl,
-        normalizedDomain: domain,
+        website: officialWebsite,
+        normalizedDomain: officialDomain,
         country: input.targetCountry.trim(),
         city: input.targetCity?.trim() || null,
         businessCategory: input.productCategory?.trim() || null,
         industry: input.industry?.trim() || null,
-        buyerType: input.buyerType ?? 'IMPORTER',
+        buyerType: decision.mappedBuyerType,
         productsHandled: [input.productName.trim()],
         businessEmail,
         publicPhone,
-        linkedinUrl: meta?.linkedinUrl ?? null,
-        sourceUrl: item.url,
+        linkedinUrl: officialMeta?.linkedinUrl ?? null,
+        sourceUrl: entry.item.url,
         sourceProvider: providerUsed,
         verificationStatus: 'PENDING',
         rawExtractedData: {
-          snippet: item.snippet,
-          pageDescription: meta?.description ?? null,
-          allEmails: meta?.emails ?? [],
-          allPhones: meta?.phones ?? [],
-          httpStatus: meta?.httpStatus ?? null,
+          snippet: entry.item.snippet,
+          pageDescription: officialMeta?.description ?? null,
+          allEmails: officialMeta?.emails ?? [],
+          allPhones: officialMeta?.phones ?? [],
+          httpStatus: officialMeta?.httpStatus ?? null,
+          classification: {
+            entityType: classifiedCandidate.entityType,
+            buyerSuitability: classifiedCandidate.buyerSuitability,
+            confidenceScore: classifiedCandidate.confidenceScore,
+            evidence: classifiedCandidate.evidence,
+            publicInfo: classifiedCandidate.publicInfo,
+            missingInfo: classifiedCandidate.missingInfo,
+            reviewStatus: decision.statusCategory,
+            confidenceThreshold: env.DISCOVERY_MIN_CONFIDENCE_SCORE,
+          },
         },
       },
     });
@@ -406,13 +652,30 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
         buyerId: buyer.id,
         userId: input.userId,
         action: 'BUYER_DISCOVERED',
-        description: `Discovered via ${providerUsed} for "${input.productName}" in ${input.targetCountry}`,
+        description: `Discovered via ${providerUsed} (${classifiedCandidate.entityType}, ${classifiedCandidate.buyerSuitability}, confidence ${classifiedCandidate.confidenceScore}/100) for "${input.productName}" in ${input.targetCountry}`,
       },
     });
 
     savedBuyers.push(buyer);
     resultBuyerIds.push(buyer.id);
+
+    const itemPayload: QualifiedDiscoveryItem = {
+      buyer,
+      classification: classifiedCandidate,
+      reviewStatus: decision.statusCategory === 'POTENTIAL_BUYER_REVIEW' ? 'POTENTIAL_BUYER_REVIEW' : 'QUALIFIED_BUYER',
+    };
+    if (itemPayload.reviewStatus === 'POTENTIAL_BUYER_REVIEW') {
+      potentialBuyers.push(itemPayload);
+    } else {
+      qualifiedBuyers.push(itemPayload);
+    }
   }
+
+  const finalStatus =
+    (errorMessage && savedBuyers.length === 0) ||
+    (candidatesToClassify.length > 0 && classificationFailures.length === candidatesToClassify.length && savedBuyers.length === 0)
+      ? 'FAILED'
+      : 'COMPLETED';
 
   const searchRecord = await prisma.discoverySearch.create({
     data: {
@@ -425,10 +688,14 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       industry: input.industry ?? null,
       keywords: input.keywords ?? [],
       provider: providerUsed,
-      status: errorMessage && savedBuyers.length === 0 ? 'FAILED' : 'COMPLETED',
+      status: finalStatus,
       resultsCount: savedBuyers.length,
       duplicatesCount,
-      errorMessage,
+      errorMessage:
+        errorMessage ??
+        (classificationFailures.length > 0 && savedBuyers.length === 0
+          ? classificationFailures[0].error
+          : null),
       durationMs: Date.now() - startedAt,
     },
   });
@@ -438,13 +705,15 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       data: resultBuyerIds.map((buyerId) => ({ searchId: searchRecord.id, buyerId })),
       skipDuplicates: true,
     });
+  }
 
+  if (savedBuyers.length > 0) {
     await prisma.notification.create({
       data: {
         userId: input.userId,
         type: 'BUYERS_DISCOVERED',
         title: `${savedBuyers.length} New Buyers Discovered`,
-        message: `Found ${savedBuyers.length} buyers for ${input.productName} in ${input.targetCountry} (${duplicatesCount} duplicates skipped).`,
+        message: `Qualified ${savedBuyers.length} buyers for ${input.productName} in ${input.targetCountry} (${duplicatesCount} duplicates skipped, ${excludedCandidates.length} excluded).`,
         link: '/buyers',
       },
     });
@@ -453,8 +722,21 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   return {
     search: searchRecord,
     buyers: savedBuyers,
+    qualifiedBuyers,
+    potentialBuyers,
+    excludedCandidates,
+    classificationFailures,
     duplicatesCount,
+    counts: {
+      rawSearchResults: searchResults.length,
+      qualifiedNewBuyers: qualifiedBuyers.length,
+      potentialBuyersNeedingReview: potentialBuyers.length,
+      totalSavedBuyers: savedBuyers.length,
+      excludedCount: excludedCandidates.length,
+      duplicatesCount,
+      classificationFailuresCount: classificationFailures.length,
+    },
     providerUsed,
-    errorMessage,
+    errorMessage: searchRecord.errorMessage,
   };
 }
