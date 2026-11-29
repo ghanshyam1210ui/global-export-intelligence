@@ -331,6 +331,7 @@ export async function classifySearchCandidatesBatch(
   items: ClassificationInputItem[],
   context: {
     productName: string;
+    productCategory?: string;
     targetCountry: string;
     targetCity?: string;
     buyerType?: BuyerType;
@@ -444,6 +445,7 @@ function buildClassificationPrompt(
   batch: ClassificationInputItem[],
   context: {
     productName: string;
+    productCategory?: string;
     targetCountry: string;
     targetCity?: string;
     buyerType?: BuyerType;
@@ -460,9 +462,11 @@ SECURITY & GROUNDING RULES (MANDATORY):
 4. Distinguish an official company website from a directory, marketplace, or third-party listing. Set "officialWebsite": null if the URL is a directory, data provider, blog, or if no official company domain is identifiable.
 5. A DISTRIBUTOR, WHOLESALER, RETAILER, or MANUFACTURER may be classified as "BUYER" or "POTENTIAL_BUYER" ONLY when there is evidence of relevant purchasing, importing, sourcing, or stocking activity for the target product/market. A pure exporter/supplier/manufacturer selling the product with no buying evidence must be "NOT_A_BUYER".
 6. Do NOT penalize or reject a genuine importer/buyer merely because an email address or phone number is missing from the snippet or page.
+7. Do NOT treat product category or search keywords as proof that a company is a buyer.
 
 Target Export Query:
 - Product: ${context.productName}
+- Product Category: ${context.productCategory || 'General'}
 - Target Country: ${context.targetCountry}
 - Target City: ${context.targetCity || 'Any'}
 - Preferred Buyer Type: ${context.buyerType || 'IMPORTER'}

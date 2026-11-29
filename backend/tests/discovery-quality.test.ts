@@ -61,7 +61,14 @@ vi.mock('../src/config/prisma.js', () => ({
   },
 }));
 
-import { resolveOfficialWebsite, runBuyerDiscovery } from '../src/services/discovery.service.js';
+import {
+  buildSearchQueries,
+  buildSerperLocation,
+  extractCompanyMetadataFromUrl,
+  resolveCountryCode,
+  resolveOfficialWebsite,
+  runBuyerDiscovery,
+} from '../src/services/discovery.service.js';
 
 function htmlRes(text: string, status = 200): Response {
   return new Response(text, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -248,5 +255,203 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(res.buyers[0].buyerType).toBe('PROCUREMENT_COMPANY');
     expect(res.buyers[0].website).toBeNull();
     expect(res.buyers[0].sourceUrl).toBe('https://trade-press.example/profile/gsp');
+  });
+
+  it('excludes navigation/header/footer boilerplate and expands pageTextExcerpt up to 3500 characters', async () => {
+    const navNoise = 'Home Products About Contact '.repeat(30);
+    const mainContent = 'We import organic cotton tote bags in bulk for US retail distribution. '.repeat(60);
+    mockSafeFetchPublicUrl.mockResolvedValueOnce(
+      htmlRes(
+        `<html><body><header>${navNoise}</header><nav>${navNoise}</nav><main><p>${mainContent}</p></main><footer>Copyright 2026</footer></body></html>`,
+      ),
+    );
+
+    const meta = await extractCompanyMetadataFromUrl('https://buyer.example');
+    expect(meta.pageTextExcerpt).not.toBeNull();
+    expect(meta.pageTextExcerpt!.startsWith('We import organic cotton tote bags')).toBe(true);
+    expect(meta.pageTextExcerpt!.length).toBeGreaterThan(1500);
+    expect(meta.pageTextExcerpt!.length).toBeLessThanOrEqual(3500);
+  });
+
+  it('generates max 3 diverse queries for origin-prefixed products and maps USA/Chicago geo parameters', () => {
+    const queries = buildSearchQueries({
+      productName: 'Indian Cotton Tote Bags',
+      productCategory: 'Textile & Retail',
+      targetCountry: 'USA',
+      targetCity: 'Chicago',
+      buyerType: 'IMPORTER',
+      industry: 'Promotional Packaging',
+      keywords: ['reusable bags', 'bulk'],
+    });
+
+    expect(queries).toHaveLength(3);
+    expect(queries[0]).toContain('"Indian Cotton Tote Bags"');
+    expect(queries[0]).toContain('Chicago');
+    expect(queries[0]).toContain('USA');
+    expect(queries[0]).toContain('-site:alibaba.com');
+    expect(queries[0]).toContain('-site:importgenius.com');
+    expect(queries[1]).toContain('"Cotton Tote Bags"');
+    expect(queries[1]).not.toContain('Indian Cotton Tote Bags');
+    expect(queries[2]).toContain('("Textile & Retail" OR "Promotional Packaging" OR "reusable bags" OR bulk)');
+
+    const singleContext = buildSearchQueries({
+      productName: 'Cotton Tote Bags',
+      productCategory: 'Textile & Retail',
+      targetCountry: 'USA',
+    });
+    expect(singleContext[2]).toContain('"Textile & Retail"');
+    expect(singleContext[2]).not.toContain('("Textile & Retail" OR');
+
+    expect(resolveCountryCode('USA')).toBe('us');
+    expect(resolveCountryCode('Unknownlandia')).toBeUndefined();
+    expect(buildSerperLocation('USA', 'Chicago')).toBe('Chicago, Illinois, United States');
+  });
+
+  it('caps Serper at 3 requests, sends gl/location & productCategory, deduplicates overlapping URLs, and preserves false-positive exclusions', async () => {
+    const dirUrl = `https://${'alibaba'}.com/showroom/tote-bags.html`;
+    const dataUrl = `https://${'importgenius'}.com/importers/tote-bags`;
+    const socialUrl = `https://${'facebook'}.com/totebags`;
+
+    let callIndex = 0;
+    fetchSpy.mockImplementation(async () => {
+      const idx = callIndex++;
+      if (idx === 0) {
+        return new Response(
+          JSON.stringify({
+            organic: [
+              { title: 'Midwest Eco Bags Co', link: 'https://midwestecobags.example', snippet: 'Imports cotton tote bags in Chicago.' },
+              { title: 'Directory Listing', link: dirUrl, snippet: 'Suppliers directory.' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (idx === 1) {
+        return new Response(
+          JSON.stringify({
+            organic: [
+              { title: 'Midwest Eco Bags Wholesale', link: 'https://midwestecobags.example/wholesale', snippet: 'Wholesale cotton tote bags.' },
+              { title: 'Great Lakes Promo Distributors', link: 'https://greatlakespromo.example', snippet: 'Wholesale distributor sourcing bulk tote bags.' },
+              { title: 'Trade Data Provider', link: dataUrl, snippet: 'Customs shipment data.' },
+              { title: 'Social Page', link: socialUrl, snippet: 'Social page.' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          organic: [
+            { title: 'Jaipur Cotton Exports', link: 'https://jaipurcotton.example', snippet: 'Manufacturer and exporter of Indian cotton tote bags.' },
+            { title: 'Weak Evidence Trading', link: 'https://weakevidence.example', snippet: 'Mentions tote bags.' },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    mockSafeFetchPublicUrl.mockImplementation(async (url: string) => {
+      if (url.includes('midwestecobags')) return htmlRes('Midwest Eco Bags Co imports and distributes bulk cotton tote bags.');
+      if (url.includes('greatlakespromo')) return htmlRes('Great Lakes Promo Distributors sources reusable bags wholesale.');
+      if (url.includes('jaipurcotton')) return htmlRes('Jaipur Cotton Exports is a leading manufacturer and exporter.');
+      if (url.includes('weakevidence')) return htmlRes('Weak Evidence Trading general page.');
+      return htmlRes('Page');
+    });
+
+    mockGenerateContent.mockResolvedValueOnce({
+      text: JSON.stringify({
+        results: [
+          { index: 0, companyName: 'Midwest Eco Bags Co', officialWebsite: 'https://midwestecobags.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 88, evidence: 'Imports bulk cotton tote bags into Chicago.', publicInfo: ['Chicago'], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 1, companyName: null, officialWebsite: null, entityType: 'DIRECTORY', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 95, evidence: 'B2B directory.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 2, companyName: 'Great Lakes Promo Distributors', officialWebsite: 'https://greatlakespromo.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'BUYER', confidenceScore: 84, evidence: 'Wholesale distributor sourcing bulk tote bags.', publicInfo: ['USA'], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 3, companyName: 'TradeData', officialWebsite: null, entityType: 'DATA_PROVIDER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 97, evidence: 'Trade data provider.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 4, companyName: 'Jaipur Cotton Exports', officialWebsite: 'https://jaipurcotton.example', entityType: 'MANUFACTURER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 90, evidence: 'Manufacturer and exporter with no buying evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 5, companyName: 'Weak Evidence Trading', officialWebsite: 'https://weakevidence.example', entityType: 'IMPORTER', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 55, evidence: 'Insufficient evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
+        ],
+      }),
+    });
+
+    const res = await runBuyerDiscovery({
+      productName: 'Indian Cotton Tote Bags',
+      productCategory: 'Textile & Retail',
+      targetCountry: 'USA',
+      targetCity: 'Chicago',
+      buyerType: 'IMPORTER',
+      industry: 'Promotional Packaging',
+      keywords: ['reusable bags', 'bulk'],
+      userId: 'user_1',
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    for (const call of fetchSpy.mock.calls) {
+      const body = JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
+      expect(body.gl).toBe('us');
+      expect(body.location).toBe('Chicago, Illinois, United States');
+    }
+
+    const geminiArgs = mockGenerateContent.mock.calls[0]?.[0] as { contents: string };
+    expect(geminiArgs.contents).toContain('Product Category: Textile & Retail');
+
+    expect(res.counts.rawSearchResults).toBe(7);
+    expect(res.qualifiedBuyers).toHaveLength(2);
+    expect(res.buyers.map((b) => b.companyName)).toEqual(['Midwest Eco Bags Co', 'Great Lakes Promo Distributors']);
+    expect(res.excludedCandidates).toHaveLength(5);
+    expect(res.excludedCandidates.some((e) => e.confidenceScore === 55)).toBe(true);
+  });
+
+  it('clears stale search errors when a subsequent query succeeds, but preserves error when all queries fail', async () => {
+    // Case 1: Query 0 returns empty, Query 1 fails, Query 2 succeeds -> completed with null errorMessage
+    let callIndex = 0;
+    fetchSpy.mockImplementation(async () => {
+      const idx = callIndex++;
+      if (idx === 0) {
+        return new Response(JSON.stringify({ organic: [] }), { status: 200 });
+      }
+      if (idx === 1) {
+        return new Response('Rate limited', { status: 429 });
+      }
+      return new Response(
+        JSON.stringify({
+          organic: [
+            { title: 'Windy City Importers', link: 'https://windycityimporters.example', snippet: 'Imports cotton tote bags into Chicago.' },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    mockSafeFetchPublicUrl.mockResolvedValueOnce(htmlRes('Windy City Importers imports cotton tote bags.'));
+    mockGenerateContent.mockResolvedValueOnce({
+      text: JSON.stringify({
+        results: [
+          { index: 0, companyName: 'Windy City Importers', officialWebsite: 'https://windycityimporters.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 87, evidence: 'Imports cotton tote bags.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
+        ],
+      }),
+    });
+
+    const recovered = await runBuyerDiscovery({
+      productName: 'Indian Cotton Tote Bags',
+      targetCountry: 'USA',
+      targetCity: 'Chicago',
+      userId: 'user_1',
+    });
+    expect(recovered.search.status).toBe('COMPLETED');
+    expect(recovered.errorMessage).toBeNull();
+    expect(recovered.search.errorMessage).toBeNull();
+    expect(recovered.buyers).toHaveLength(1);
+
+    // Case 2: Every query fails (primary + fallback) -> FAILED with preserved errorMessage
+    fetchSpy.mockResolvedValue(new Response('Serper down', { status: 503 }));
+    mockSafeFetchPublicUrl.mockResolvedValue(new Response('Fallback down', { status: 503 }));
+
+    const failed = await runBuyerDiscovery({
+      productName: 'Indian Cotton Tote Bags',
+      targetCountry: 'USA',
+      targetCity: 'Chicago',
+      userId: 'user_1',
+    });
+    expect(failed.search.status).toBe('FAILED');
+    expect(failed.errorMessage).toContain('Serper API error: HTTP 503');
+    expect(failed.buyers).toHaveLength(0);
   });
 });

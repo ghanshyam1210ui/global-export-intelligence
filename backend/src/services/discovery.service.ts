@@ -12,6 +12,9 @@ import {
 } from '../utils/normalize.js';
 import { safeFetchPublicUrl } from '../utils/safe-fetch.js';
 import {
+  KNOWN_DATA_PROVIDER_DOMAINS,
+  KNOWN_DIRECTORY_DOMAINS,
+  SOCIAL_AND_MARKETPLACE_DOMAINS,
   classifySearchCandidatesBatch,
   evaluateBuyerQualification,
   isDataProviderHost,
@@ -80,10 +83,15 @@ interface SearchResultItem {
   snippet: string;
 }
 
+export interface SearchGeoOptions {
+  gl?: string;
+  location?: string;
+}
+
 interface DiscoveryProvider {
   name: string;
   isConfigured(): boolean;
-  search(query: string, limit: number): Promise<SearchResultItem[]>;
+  search(query: string, limit: number, geo?: SearchGeoOptions): Promise<SearchResultItem[]>;
 }
 
 class SerperDiscoveryProvider implements DiscoveryProvider {
@@ -91,14 +99,24 @@ class SerperDiscoveryProvider implements DiscoveryProvider {
   isConfigured() {
     return integrationAvailability.serper;
   }
-  async search(query: string, limit: number): Promise<SearchResultItem[]> {
+  async search(query: string, limit: number, geo?: SearchGeoOptions): Promise<SearchResultItem[]> {
+    const payload: Record<string, unknown> = {
+      q: query,
+      num: Math.min(limit, 20),
+    };
+    if (geo?.gl) {
+      payload.gl = geo.gl;
+    }
+    if (geo?.location) {
+      payload.location = geo.location;
+    }
     const res = await fetch('https://google.serper.dev/search', {
       method: 'POST',
       headers: {
         'X-API-KEY': env.SERPER_API_KEY,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ q: query, num: Math.min(limit, 20) }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(env.DISCOVERY_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -120,7 +138,7 @@ class SerpApiDiscoveryProvider implements DiscoveryProvider {
   isConfigured() {
     return integrationAvailability.serpapi;
   }
-  async search(query: string, limit: number): Promise<SearchResultItem[]> {
+  async search(query: string, limit: number, _geo?: SearchGeoOptions): Promise<SearchResultItem[]> {
     const url = new URL('https://serpapi.com/search.json');
     url.searchParams.set('q', query);
     url.searchParams.set('api_key', env.SERPAPI_KEY);
@@ -147,7 +165,7 @@ class PublicWebDiscoveryProvider implements DiscoveryProvider {
   isConfigured() {
     return true;
   }
-  async search(query: string, limit: number): Promise<SearchResultItem[]> {
+  async search(query: string, limit: number, _geo?: SearchGeoOptions): Promise<SearchResultItem[]> {
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
     const res = await safeFetchPublicUrl(url, {
       headers: {
@@ -284,10 +302,9 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
       $('meta[property="og:description"]').attr('content')?.trim() ||
       null;
 
-    // Strip scripts/styles before extracting visible text excerpt and contacts
+    // Strip scripts/styles before extracting contacts and visible text
     $('script, style, noscript').remove();
     const rawBodyText = $('body').text();
-    const pageTextExcerpt = rawBodyText.replace(/\s+/g, ' ').trim().slice(0, 1500) || null;
 
     const mailtoEmails = $('a[href^="mailto:"]')
       .map((_, el) => $(el).attr('href')?.replace(/^mailto:/i, '').split('?')[0])
@@ -315,6 +332,13 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
       $('a[href*="linkedin.com/in/"]').first().attr('href') ||
       null;
 
+    // Exclude navigation/header/footer boilerplate for cleaner classification excerpts
+    $('nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"]').remove();
+    const cleanedMainText = $('body').text().replace(/\s+/g, ' ').trim();
+    const fallbackBodyText = rawBodyText.replace(/\s+/g, ' ').trim();
+    const pageTextExcerpt =
+      (cleanedMainText.length >= 100 ? cleanedMainText : fallbackBodyText).slice(0, 3500) || null;
+
     return {
       title,
       siteName,
@@ -340,19 +364,236 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
   }
 }
 
-function buildSearchQuery(input: DiscoveryQueryInput): string {
-  const buyerLabel = (input.buyerType ?? 'IMPORTER').toLowerCase().replace('_', ' ');
-  const parts = [
-    input.productName,
-    buyerLabel,
-    input.targetCity ?? '',
-    input.targetCountry,
-    input.industry ?? '',
-    ...(input.keywords ?? []),
-  ]
-    .map((p) => p.trim())
-    .filter(Boolean);
-  return parts.join(' ');
+const MAX_DISCOVERY_QUERIES = 3;
+
+const COUNTRY_GL_CODES: Record<string, string> = {
+  usa: 'us',
+  us: 'us',
+  'u.s.': 'us',
+  'u.s.a.': 'us',
+  'united states': 'us',
+  'united states of america': 'us',
+  uk: 'gb',
+  'u.k.': 'gb',
+  gb: 'gb',
+  'united kingdom': 'gb',
+  'great britain': 'gb',
+  canada: 'ca',
+  ca: 'ca',
+  germany: 'de',
+  de: 'de',
+  deutschland: 'de',
+  france: 'fr',
+  fr: 'fr',
+  italy: 'it',
+  it: 'it',
+  spain: 'es',
+  es: 'es',
+  netherlands: 'nl',
+  nl: 'nl',
+  australia: 'au',
+  au: 'au',
+  uae: 'ae',
+  ae: 'ae',
+  'united arab emirates': 'ae',
+  'saudi arabia': 'sa',
+  sa: 'sa',
+  singapore: 'sg',
+  sg: 'sg',
+  japan: 'jp',
+  jp: 'jp',
+  india: 'in',
+  in: 'in',
+  brazil: 'br',
+  br: 'br',
+  mexico: 'mx',
+  mx: 'mx',
+  poland: 'pl',
+  pl: 'pl',
+  sweden: 'se',
+  se: 'se',
+  switzerland: 'ch',
+  ch: 'ch',
+  belgium: 'be',
+  be: 'be',
+  'south korea': 'kr',
+  kr: 'kr',
+  indonesia: 'id',
+  id: 'id',
+  vietnam: 'vn',
+  vn: 'vn',
+  thailand: 'th',
+  th: 'th',
+  malaysia: 'my',
+  my: 'my',
+  turkey: 'tr',
+  tr: 'tr',
+  'south africa': 'za',
+  za: 'za',
+  nigeria: 'ng',
+  ng: 'ng',
+  kenya: 'ke',
+  ke: 'ke',
+};
+
+const COUNTRY_DISPLAY_NAMES: Record<string, string> = {
+  us: 'United States',
+  gb: 'United Kingdom',
+  ae: 'United Arab Emirates',
+};
+
+const US_CITY_LOCATIONS: Record<string, string> = {
+  chicago: 'Chicago, Illinois, United States',
+  'new york': 'New York, New York, United States',
+  'los angeles': 'Los Angeles, California, United States',
+  houston: 'Houston, Texas, United States',
+  miami: 'Miami, Florida, United States',
+  seattle: 'Seattle, Washington, United States',
+  dallas: 'Dallas, Texas, United States',
+  atlanta: 'Atlanta, Georgia, United States',
+  'san francisco': 'San Francisco, California, United States',
+  boston: 'Boston, Massachusetts, United States',
+};
+
+export function resolveCountryCode(country: string): string | undefined {
+  const key = country.trim().toLowerCase().replace(/\s+/g, ' ');
+  return COUNTRY_GL_CODES[key];
+}
+
+export function buildSerperLocation(targetCountry: string, targetCity?: string): string | undefined {
+  const city = targetCity?.trim();
+  if (!city) return undefined;
+
+  const gl = resolveCountryCode(targetCountry);
+  if (gl === 'us') {
+    const mappedUsCity = US_CITY_LOCATIONS[city.toLowerCase()];
+    if (mappedUsCity) return mappedUsCity;
+  }
+
+  const countryDisplay = (gl && COUNTRY_DISPLAY_NAMES[gl]) || targetCountry.trim();
+  return `${city}, ${countryDisplay}`;
+}
+
+const ORIGIN_PREFIX_REGEX =
+  /^(?:indian|india|chinese|china|vietnamese|vietnam|bangladeshi|bangladesh|turkish|turkey|pakistani|pakistan|indonesian|indonesia|thai|thailand|mexican|mexico|brazilian|brazil|italian|italy|german|germany|korean|south korean|japanese|japan|american|european)\s+/i;
+
+export function stripOriginPrefix(productName: string): string | null {
+  const trimmed = productName.trim();
+  const stripped = trimmed
+    .replace(ORIGIN_PREFIX_REGEX, '')
+    .replace(/\s+made in\s+[a-z\s]+$/i, '')
+    .trim();
+  if (!stripped || stripped.toLowerCase() === trimmed.toLowerCase() || stripped.length < 4) {
+    return null;
+  }
+  return stripped;
+}
+
+const BUYER_TYPE_SEARCH_TERMS: Record<BuyerType, string> = {
+  IMPORTER: '("importer" OR "importers" OR "wholesaler" OR "distributor")',
+  WHOLESALER: '("wholesaler" OR "wholesale" OR "distributor" OR "importer")',
+  DISTRIBUTOR: '("distributor" OR "wholesaler" OR "importer" OR "stockist")',
+  RETAILER: '("retailer" OR "retail" OR "buyer" OR "sourcing")',
+  MANUFACTURER: '("manufacturer" OR "procurement" OR "sourcing" OR "buyer")',
+  TRADING_COMPANY: '("trading company" OR "importer" OR "distributor" OR "sourcing")',
+  PROCUREMENT_COMPANY: '("procurement" OR "sourcing" OR "importer" OR "buyer")',
+};
+
+const PRIORITY_EXCLUDED_DOMAINS = [
+  'alibaba.com',
+  'indiamart.com',
+  'tradeindia.com',
+  'go4worldbusiness.com',
+  'linkedin.com',
+  'importgenius.com',
+  'panjiva.com',
+  'volza.com',
+  'importyeti.com',
+  'facebook.com',
+  'amazon.com',
+];
+
+function buildExclusionSuffix(): string {
+  const siteExclusions = PRIORITY_EXCLUDED_DOMAINS.filter(
+    (domain) =>
+      KNOWN_DIRECTORY_DOMAINS.has(domain) ||
+      KNOWN_DATA_PROVIDER_DOMAINS.has(domain) ||
+      SOCIAL_AND_MARKETPLACE_DOMAINS.has(domain),
+  ).map((domain) => `-site:${domain}`);
+  return [...siteExclusions, '-"import data"', '-"shipment data"', '-"customs data"'].join(' ');
+}
+
+function quotePhrase(value: string): string {
+  const cleaned = value.replace(/"/g, '').trim();
+  return cleaned.includes(' ') ? `"${cleaned}"` : cleaned;
+}
+
+export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
+  const product = input.productName.trim();
+  const originNeutral = stripOriginPrefix(product);
+  const baseProduct = originNeutral ?? product;
+  const buyerType = input.buyerType ?? 'IMPORTER';
+  const roleTerms = BUYER_TYPE_SEARCH_TERMS[buyerType] ?? BUYER_TYPE_SEARCH_TERMS.IMPORTER;
+  const city = input.targetCity?.trim() ?? '';
+  const country = input.targetCountry.trim();
+  const category = input.productCategory?.trim() ?? '';
+  const industry = input.industry?.trim() ?? '';
+  const keywords = (input.keywords ?? []).map((k) => k.trim()).filter(Boolean);
+  const exclusions = buildExclusionSuffix();
+
+  const candidates: string[] = [];
+
+  // Query 1: Original product + requested buyer role + city + country
+  candidates.push(
+    [quotePhrase(product), roleTerms, city, country, exclusions].filter(Boolean).join(' '),
+  );
+
+  // Query 2: Origin-neutral product (when applicable) + country-level wholesale/distributor/procurement intent
+  candidates.push(
+    [
+      quotePhrase(baseProduct),
+      '("wholesale" OR "distributor" OR "importer" OR "procurement")',
+      country,
+      exclusions,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  );
+
+  // Query 3: Category, industry, and user keywords (or B2B sourcing fallback when omitted)
+  const contextTerms = Array.from(new Set([category, industry, ...keywords].filter(Boolean)));
+  if (contextTerms.length > 0) {
+    const contextGroup =
+      contextTerms.length === 1
+        ? quotePhrase(contextTerms[0])
+        : `(${contextTerms.map(quotePhrase).join(' OR ')})`;
+    candidates.push(
+      [
+        quotePhrase(baseProduct),
+        contextGroup,
+        '("importer" OR "wholesaler" OR "distributor" OR "sourcing")',
+        city || country,
+        city ? country : '',
+        exclusions,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
+  } else {
+    candidates.push(
+      [
+        quotePhrase(baseProduct),
+        '("bulk" OR "sourcing" OR "procurement" OR "wholesale supplier")',
+        city,
+        country,
+        exclusions,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
+  }
+
+  return Array.from(new Set(candidates)).slice(0, MAX_DISCOVERY_QUERIES);
 }
 
 export async function findDuplicateBuyer(candidate: {
@@ -431,7 +672,11 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   if (!input.userId) throw new Error('Discovery requires an authenticated user workspace');
   const startedAt = Date.now();
   const limit = Math.min(input.maxResults ?? env.DISCOVERY_MAX_RESULTS_PER_RUN, 30);
-  const query = buildSearchQuery(input);
+  const queries = buildSearchQueries(input).slice(0, MAX_DISCOVERY_QUERIES);
+  const geo: SearchGeoOptions = {
+    gl: resolveCountryCode(input.targetCountry),
+    location: buildSerperLocation(input.targetCountry, input.targetCity),
+  };
 
   const providers: DiscoveryProvider[] = [
     new SerperDiscoveryProvider(),
@@ -440,25 +685,52 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   ];
 
   const activeProvider = providers.find((p) => p.isConfigured())!;
-  let searchResults: SearchResultItem[] = [];
+  const rawSearchResults: SearchResultItem[] = [];
   let providerUsed = activeProvider.name;
   let errorMessage: string | null = null;
+  let hadSuccessfulQuery = false;
 
-  try {
-    searchResults = await activeProvider.search(query, limit);
-  } catch (err) {
-    errorMessage = err instanceof Error ? err.message : 'Discovery search failed';
-    logger.warn({ err: errorMessage, provider: activeProvider.name }, 'Primary discovery provider failed');
-    if (activeProvider.name !== 'web_discovery') {
-      try {
-        const fallback = new PublicWebDiscoveryProvider();
-        searchResults = await fallback.search(query, limit);
-        providerUsed = fallback.name;
-        errorMessage = null;
-      } catch (fallbackErr) {
-        errorMessage = fallbackErr instanceof Error ? fallbackErr.message : 'Fallback discovery failed';
+  for (let i = 0; i < queries.length; i++) {
+    const q = queries[i];
+    try {
+      const batchResults = await activeProvider.search(q, limit, geo);
+      rawSearchResults.push(...batchResults);
+      hadSuccessfulQuery = true;
+      errorMessage = null;
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Discovery search failed';
+      logger.warn({ err: errMsg, provider: activeProvider.name, queryIndex: i }, 'Discovery search query failed');
+      if (i === 0 && activeProvider.name !== 'web_discovery') {
+        try {
+          const fallback = new PublicWebDiscoveryProvider();
+          const fallbackResults = await fallback.search(q, limit, geo);
+          rawSearchResults.push(...fallbackResults);
+          providerUsed = fallback.name;
+          hadSuccessfulQuery = true;
+          errorMessage = null;
+          break;
+        } catch (fallbackErr) {
+          errorMessage = fallbackErr instanceof Error ? fallbackErr.message : 'Fallback discovery failed';
+        }
+      } else if (!hadSuccessfulQuery) {
+        errorMessage = errMsg;
       }
     }
+  }
+
+  // Deduplicate overlapping URLs and domains across queries before extraction & classification
+  const seenUrls = new Set<string>();
+  const seenDomains = new Set<string>();
+  const searchResults: SearchResultItem[] = [];
+  for (const item of rawSearchResults) {
+    const cleanUrl = normalizeWebsiteUrl(item.url);
+    const domain = extractDomain(item.url);
+    if (!cleanUrl || !domain) continue;
+    if (seenUrls.has(cleanUrl) || seenDomains.has(domain)) continue;
+    seenUrls.add(cleanUrl);
+    seenDomains.add(domain);
+    searchResults.push(item);
+    if (searchResults.length >= limit) break;
   }
 
   const excludedCandidates: ExcludedDiscoveryCandidate[] = [];
@@ -522,6 +794,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     candidatesToClassify.map((c) => c.classificationInput),
     {
       productName: input.productName,
+      productCategory: input.productCategory,
       targetCountry: input.targetCountry,
       targetCity: input.targetCity,
       buyerType: input.buyerType,
