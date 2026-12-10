@@ -372,22 +372,34 @@ describe('Buyer Discovery Quality Pipeline', () => {
     });
 
     expect(queries).toHaveLength(3);
-    expect(queries[0]).toContain('"Indian Cotton Tote Bags"');
+    expect(queries[0]).toContain('"Cotton Tote Bags"');
+    expect(queries[0]).not.toContain('"Indian Cotton Tote Bags"');
     expect(queries[0]).toContain('Chicago');
     expect(queries[0]).toContain('USA');
+    expect(queries[0]).toContain('"importing"');
+    expect(queries[1]).toContain('"purchasing manager"');
+    expect(queries[1]).toContain('"category buyer"');
+    expect(queries[1]).toContain('Chicago');
     expect(queries[0]).toContain('-site:alibaba.com');
     expect(queries[0]).toContain('-site:importgenius.com');
-    expect(queries[1]).toContain('"Cotton Tote Bags"');
-    expect(queries[1]).not.toContain('Indian Cotton Tote Bags');
-    expect(queries[2]).toContain('("Textile & Retail" OR "Promotional Packaging" OR "reusable bags" OR bulk)');
+    expect(queries[0]).toContain('-site:zauba.com');
+    expect(queries[0]).toContain('-site:seair.co.in');
+    expect(queries[0]).toContain('-site:thomasnet.com');
+    expect(queries[0]).toContain('-site:faire.com');
+    expect(queries[0]).toContain('-filetype:pdf');
+    expect(queries[2]).toContain('"Promotional Packaging"');
+    expect(queries[2]).toContain('"reusable bags"');
+    expect(queries[2]).not.toContain('bulk');
+    expect(queries[2]).not.toContain('"Textile & Retail"');
 
     const singleContext = buildSearchQueries({
       productName: 'Cotton Tote Bags',
       productCategory: 'Textile & Retail',
       targetCountry: 'USA',
     });
-    expect(singleContext[2]).toContain('"Textile & Retail"');
-    expect(singleContext[2]).not.toContain('("Textile & Retail" OR');
+    expect(singleContext[2]).toContain('"retail buyer"');
+    expect(singleContext[2]).not.toContain('"Textile & Retail"');
+    expect(singleContext[2]).not.toContain('bulk');
 
     expect(resolveCountryCode('USA')).toBe('us');
     expect(resolveCountryCode('Unknownlandia')).toBeUndefined();
