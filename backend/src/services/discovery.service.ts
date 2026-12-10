@@ -707,6 +707,7 @@ export function parseBuyerDirectoryListingHtml(
   const parseStats = {
     anchorsSeen: 0, detailLinks: 0, parentNodesSeen: 0, ancestorDateMatches: 0,
     ancestorCountryMatches: 0, ancestorBothMatches: 0, ancestorWithinLimit: 0,
+    parentSample: [] as string[],
     cardsFound: 0, buyingIntentMatches: 0, productMatches: 0, countryMatches: 0,
     currentDates: 0, cityMatches: 0, recordsEmitted: 0,
   };
@@ -745,6 +746,7 @@ export function parseBuyerDirectoryListingHtml(
       .parents()
       .toArray()
       .map((parent) => $(parent).text().replace(/\s+/g, ' ').trim());
+    if (parseStats.parentSample.length === 0) parseStats.parentSample = parentTexts.map((value) => value.slice(0, 500));
     parseStats.parentNodesSeen += parentTexts.length;
     const cardText =
       parentTexts.find((candidateText) => {
