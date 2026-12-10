@@ -703,8 +703,10 @@ export function parseBuyerDirectoryListingHtml(
   const seenUrls = new Set<string>();
   const buyingIntent = /\b(buyer|importer|importing|buy(?:ing)?|purchas(?:e|ing)|procurement|sourcing|quotation|quote|rfq|need|looking for|required quantity)\b/i;
   const parseStats = {
-    anchorsSeen: 0, detailLinks: 0, cardsFound: 0, buyingIntentMatches: 0,
-    productMatches: 0, countryMatches: 0, currentDates: 0, cityMatches: 0, recordsEmitted: 0,
+    anchorsSeen: 0, detailLinks: 0, parentNodesSeen: 0, ancestorDateMatches: 0,
+    ancestorCountryMatches: 0, ancestorBothMatches: 0, ancestorWithinLimit: 0,
+    cardsFound: 0, buyingIntentMatches: 0, productMatches: 0, countryMatches: 0,
+    currentDates: 0, cityMatches: 0, recordsEmitted: 0,
   };
 
   const parseDate = (raw: string | undefined): string | null => {
@@ -737,18 +739,24 @@ export function parseBuyerDirectoryListingHtml(
     }
     parseStats.detailLinks += 1;
 
-    let card = $anchor.parent();
-    let cardText = '';
-    for (let depth = 0; depth < 8 && card.length; depth += 1) {
-      const candidateText = card.text().replace(/\s+/g, ' ').trim();
-      const hasDate = /\b(?:Posted Date|Dated Posted)\s*[:|]?\s*/i.test(candidateText);
-      const hasCountry = /\b(?:Import To|Country(?:\/Region)?)\s*[:|]?\s*/i.test(candidateText);
-      if (hasDate && hasCountry && candidateText.length <= 5000) {
-        cardText = candidateText;
-        break;
-      }
-      card = card.parent();
-    }
+    const parentTexts = $anchor
+      .parents()
+      .toArray()
+      .map((parent) => $(parent).text().replace(/\\s+/g, ' ').trim());
+    parseStats.parentNodesSeen += parentTexts.length;
+    const cardText =
+      parentTexts.find((candidateText) => {
+        const hasDate = /\\b(?:Posted Date|Dated Posted)\\s*[:|]?\\s*/i.test(candidateText);
+        const hasCountry = /\\b(?:Import To|Country(?:\\/Region)?)\\s*[:|]?\\s*/i.test(candidateText);
+        if (hasDate) parseStats.ancestorDateMatches += 1;
+        if (hasCountry) parseStats.ancestorCountryMatches += 1;
+        if (hasDate && hasCountry) parseStats.ancestorBothMatches += 1;
+        if (hasDate && hasCountry && candidateText.length <= 5000) {
+          parseStats.ancestorWithinLimit += 1;
+          return true;
+        }
+        return false;
+      }) ?? '';
     if (!cardText) continue;
     parseStats.cardsFound += 1;
     if (!buyingIntent.test(cardText)) continue;
