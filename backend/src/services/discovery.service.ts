@@ -489,37 +489,38 @@ export function stripOriginPrefix(productName: string): string | null {
 }
 
 const BUYER_TYPE_SEARCH_TERMS: Record<BuyerType, string> = {
-  IMPORTER: '("importer" OR "importers" OR "wholesaler" OR "distributor")',
-  WHOLESALER: '("wholesaler" OR "wholesale" OR "distributor" OR "importer")',
-  DISTRIBUTOR: '("distributor" OR "wholesaler" OR "importer" OR "stockist")',
-  RETAILER: '("retailer" OR "retail" OR "buyer" OR "sourcing")',
-  MANUFACTURER: '("manufacturer" OR "procurement" OR "sourcing" OR "buyer")',
-  TRADING_COMPANY: '("trading company" OR "importer" OR "distributor" OR "sourcing")',
-  PROCUREMENT_COMPANY: '("procurement" OR "sourcing" OR "importer" OR "buyer")',
+  IMPORTER: '("importer" OR "importers" OR "importing" OR "procurement" OR "purchasing")',
+  WHOLESALER: '("wholesale buyer" OR "wholesaler" OR "stockist" OR "purchasing")',
+  DISTRIBUTOR: '("distributor" OR "distributors" OR "stockist" OR "purchasing" OR "sourcing")',
+  RETAILER: '("retail buyer" OR "category buyer" OR "merchandising" OR "purchasing")',
+  MANUFACTURER: '("raw material buyer" OR "procurement" OR "sourcing manager" OR "purchasing manager")',
+  TRADING_COMPANY: '("trading company" OR "importer" OR "purchasing" OR "sourcing")',
+  PROCUREMENT_COMPANY: '("procurement" OR "sourcing manager" OR "purchasing manager" OR "buyer")',
 };
 
-const PRIORITY_EXCLUDED_DOMAINS = [
-  'alibaba.com',
-  'indiamart.com',
-  'tradeindia.com',
-  'go4worldbusiness.com',
-  'linkedin.com',
-  'importgenius.com',
-  'panjiva.com',
-  'volza.com',
-  'importyeti.com',
-  'facebook.com',
-  'amazon.com',
+const NON_BUYER_INFORMATION_DOMAINS = ['cbp.gov', 'trade.gov', 'govinfo.gov'];
+
+const SEARCH_EXCLUSION_TERMS = [
+  '-"import data"',
+  '-"shipment data"',
+  '-"customs data"',
+  '-"supplier directory"',
+  '-"manufacturer and exporter"',
+  '-"factory direct"',
+  '-filetype:pdf',
 ];
 
 function buildExclusionSuffix(): string {
-  const siteExclusions = PRIORITY_EXCLUDED_DOMAINS.filter(
-    (domain) =>
-      KNOWN_DIRECTORY_DOMAINS.has(domain) ||
-      KNOWN_DATA_PROVIDER_DOMAINS.has(domain) ||
-      SOCIAL_AND_MARKETPLACE_DOMAINS.has(domain),
-  ).map((domain) => `-site:${domain}`);
-  return [...siteExclusions, '-"import data"', '-"shipment data"', '-"customs data"'].join(' ');
+  const excludedDomains = Array.from(
+    new Set([
+      ...KNOWN_DIRECTORY_DOMAINS,
+      ...KNOWN_DATA_PROVIDER_DOMAINS,
+      ...SOCIAL_AND_MARKETPLACE_DOMAINS,
+      ...NON_BUYER_INFORMATION_DOMAINS,
+    ]),
+  ).sort();
+  const siteExclusions = excludedDomains.map((domain) => `-site:${domain}`);
+  return [...siteExclusions, ...SEARCH_EXCLUSION_TERMS].join(' ');
 }
 
 function quotePhrase(value: string): string {
@@ -527,40 +528,86 @@ function quotePhrase(value: string): string {
   return cleaned.includes(' ') ? `"${cleaned}"` : cleaned;
 }
 
+const GENERIC_SEARCH_CONTEXT_WORDS = new Set([
+  'and',
+  'bulk',
+  'wholesale',
+  'textile',
+  'textiles',
+  'retail',
+  'bag',
+  'bags',
+  'supplier',
+  'suppliers',
+  'manufacturer',
+  'manufacturers',
+  'exporter',
+  'exporters',
+  'importer',
+  'importers',
+  'buyer',
+  'buyers',
+  'sourcing',
+]);
+
+function keepSpecificSearchContext(value: string): boolean {
+  const words = value
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return words.length > 0 && words.some((word) => !GENERIC_SEARCH_CONTEXT_WORDS.has(word));
+}
+
 export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
   const product = input.productName.trim();
-  const originNeutral = stripOriginPrefix(product);
-  const baseProduct = originNeutral ?? product;
+  // Buyers are in the target market; do not lead their search with the origin country
+  // (e.g. "Indian"), which disproportionately returns Indian manufacturers/exporters.
+  const baseProduct = stripOriginPrefix(product) ?? product;
   const buyerType = input.buyerType ?? 'IMPORTER';
   const roleTerms = BUYER_TYPE_SEARCH_TERMS[buyerType] ?? BUYER_TYPE_SEARCH_TERMS.IMPORTER;
   const city = input.targetCity?.trim() ?? '';
   const country = input.targetCountry.trim();
-  const category = input.productCategory?.trim() ?? '';
-  const industry = input.industry?.trim() ?? '';
-  const keywords = (input.keywords ?? []).map((k) => k.trim()).filter(Boolean);
   const exclusions = buildExclusionSuffix();
+  const targetMarket = [city, country].filter(Boolean);
+  const purchaseIntentTerms = '("buying" OR "purchasing" OR "procurement" OR "sourcing")';
+  const decisionMakerTerms =
+    '("purchasing manager" OR "sourcing manager" OR "category buyer" OR "procurement manager")';
 
   const candidates: string[] = [];
 
-  // Query 1: Original product + requested buyer role + city + country
-  candidates.push(
-    [quotePhrase(product), roleTerms, city, country, exclusions].filter(Boolean).join(' '),
-  );
-
-  // Query 2: Origin-neutral product (when applicable) + country-level wholesale/distributor/procurement intent
+  // Query 1: Product + selected buyer type + explicit purchasing intent.
   candidates.push(
     [
       quotePhrase(baseProduct),
-      '("wholesale" OR "distributor" OR "importer" OR "procurement")',
-      country,
+      roleTerms,
+      purchaseIntentTerms,
+      ...targetMarket,
       exclusions,
     ]
       .filter(Boolean)
       .join(' '),
   );
 
-  // Query 3: Category, industry, and user keywords (or B2B sourcing fallback when omitted)
-  const contextTerms = Array.from(new Set([category, industry, ...keywords].filter(Boolean)));
+  // Query 2: Search for buyer decision-makers rather than product sellers.
+  candidates.push(
+    [
+      quotePhrase(baseProduct),
+      decisionMakerTerms,
+      ...targetMarket,
+      exclusions,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  );
+
+  // Query 3: Retain only specific industry/product context; generic terms like
+  // "bulk" and "Textile & Retail" must not broaden the search through OR.
+  const contextTerms = Array.from(
+    new Set([input.productCategory, input.industry, ...(input.keywords ?? [])]
+      .map((term) => term?.trim() ?? '')
+      .filter((term) => term.length >= 4 && keepSpecificSearchContext(term))),
+  );
   if (contextTerms.length > 0) {
     const contextGroup =
       contextTerms.length === 1
@@ -570,9 +617,8 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
       [
         quotePhrase(baseProduct),
         contextGroup,
-        '("importer" OR "wholesaler" OR "distributor" OR "sourcing")',
-        city || country,
-        city ? country : '',
+        roleTerms,
+        ...targetMarket,
         exclusions,
       ]
         .filter(Boolean)
@@ -582,9 +628,8 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
     candidates.push(
       [
         quotePhrase(baseProduct),
-        '("bulk" OR "sourcing" OR "procurement" OR "wholesale supplier")',
-        city,
-        country,
+        '("retail buyer" OR "wholesale buyer" OR "category manager" OR "procurement team")',
+        ...targetMarket,
         exclusions,
       ]
         .filter(Boolean)
