@@ -273,7 +273,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(meta.pageTextExcerpt!.length).toBeLessThanOrEqual(3500);
   });
 
-  it('generates max 3 diverse queries for origin-prefixed products and maps USA/Chicago geo parameters', () => {
+  it('generates max 3 diverse queries for origin-prefixed products and maps USA/Chicago search terms', () => {
     const queries = buildSearchQueries({
       productName: 'Indian Cotton Tote Bags',
       productCategory: 'Textile & Retail',
@@ -307,7 +307,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(buildSerperLocation('USA', 'Chicago')).toBe('Chicago, Illinois, United States');
   });
 
-  it('caps Serper at 3 requests, sends gl/location & productCategory, deduplicates overlapping URLs, and preserves false-positive exclusions', async () => {
+  it('caps Serper at 3 requests, sends gl without unsupported location & productCategory, deduplicates overlapping URLs, and preserves false-positive exclusions', async () => {
     const dirUrl = `https://${'alibaba'}.com/showroom/tote-bags.html`;
     const dataUrl = `https://${'importgenius'}.com/importers/tote-bags`;
     const socialUrl = `https://${'facebook'}.com/totebags`;
@@ -386,7 +386,8 @@ describe('Buyer Discovery Quality Pipeline', () => {
     for (const call of fetchSpy.mock.calls) {
       const body = JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
       expect(body.gl).toBe('us');
-      expect(body.location).toBe('Chicago, Illinois, United States');
+      expect(body.location).toBeUndefined();
+      expect(body.num).toBe(10);
     }
 
     const geminiArgs = mockGenerateContent.mock.calls[0]?.[0] as { contents: string };
