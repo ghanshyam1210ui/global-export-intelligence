@@ -744,12 +744,12 @@ export function parseBuyerDirectoryListingHtml(
     const parentTexts = $anchor
       .parents()
       .toArray()
-      .map((parent) => $(parent).text().replace(/\\s+/g, ' ').trim());
+      .map((parent) => $(parent).text().replace(/\s+/g, ' ').trim());
     parseStats.parentNodesSeen += parentTexts.length;
     const cardText =
       parentTexts.find((candidateText) => {
-        const hasDate = /\\b(?:Posted Date|Dated Posted)\\s*[:|]?\\s*/i.test(candidateText);
-        const hasCountry = /\\b(?:Import To|Country(?:\\/Region)?)\\s*[:|]?\\s*/i.test(candidateText);
+        const hasDate = /\b(?:Posted Date|Dated Posted)\s*[:|]?\s*/i.test(candidateText);
+        const hasCountry = /\b(?:Import To|Country(?:\/Region)?)\s*[:|]?\s*/i.test(candidateText);
         if (hasDate) parseStats.ancestorDateMatches += 1;
         if (hasCountry) parseStats.ancestorCountryMatches += 1;
         if (hasDate && hasCountry) parseStats.ancestorBothMatches += 1;

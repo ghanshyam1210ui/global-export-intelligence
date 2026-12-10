@@ -206,7 +206,7 @@ export function isKnownSupplierHost(urlOrDomain: string | null): boolean {
 }
 
 export function isBagProduct(productName: string): boolean {
-  return /\\b(?:bag|bags|tote|totes)\\b/i.test(productName);
+  return /\b(?:bag|bags|tote|totes)\b/i.test(productName);
 }
 
 export function isThirdPartyListingHost(urlOrDomain: string | null): boolean {
