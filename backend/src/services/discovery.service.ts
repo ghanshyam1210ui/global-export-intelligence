@@ -130,7 +130,7 @@ class SerperDiscoveryProvider implements DiscoveryProvider {
       .map((item) => ({
         title: item.title!,
         url: item.link!,
-        snippet: 'B2B buyer listing evidence: ' + cardText.slice(0, 900) + ' Directory source: ' + directoryUrl + ' Search result: ' + sourceTitle,
+        snippet: item.snippet ?? '',
       }));
   }
 }
