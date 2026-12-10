@@ -51,6 +51,21 @@ interface ClassificationFailure {
   error: string;
 }
 
+interface DirectoryBuyerLead {
+  title: string;
+  buyerName: string | null;
+  companyName: string | null;
+  targetCountry: string;
+  location: string | null;
+  cityMatch: 'MATCHED' | 'NOT_CONFIRMED' | 'NOT_REQUESTED';
+  quantity: string | null;
+  requirement: string;
+  postedAt: string;
+  expiresAt: string | null;
+  sourceDirectory: string;
+  sourceUrl: string;
+}
+
 interface DiscoveryResult {
   providerUsed: string;
   duplicatesCount: number;
@@ -59,6 +74,7 @@ interface DiscoveryResult {
   qualifiedBuyers?: QualifiedDiscoveryItem[];
   potentialBuyers?: QualifiedDiscoveryItem[];
   excludedCandidates?: ExcludedCandidate[];
+  directoryBuyerLeads?: DirectoryBuyerLead[];
   classificationFailures?: ClassificationFailure[];
   counts?: {
     rawSearchResults: number;
@@ -328,6 +344,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
   }));
   const potentialItems = result?.potentialBuyers ?? [];
   const excludedItems = result?.excludedCandidates ?? [];
+  const directoryLeadItems = result?.directoryBuyerLeads ?? [];
   const failedItems = result?.classificationFailures ?? [];
 
   return (
@@ -448,6 +465,9 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-700">
                   {excludedItems.length} excluded
                 </span>
+                <span className="rounded-full bg-sky-50 px-2.5 py-0.5 font-medium text-sky-700">
+                  {directoryLeadItems.length} RFQ opportunities
+                </span>
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
                   {result.duplicatesCount} duplicates skipped
                 </span>
@@ -461,6 +481,42 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
 
             {result.errorMessage && (
               <div className="rounded bg-amber-50 p-2 text-xs text-amber-800">{result.errorMessage}</div>
+            )}
+
+            {directoryLeadItems.length > 0 && (
+              <div className="space-y-2">
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-sky-700">
+                  <Globe2 className="h-4 w-4" />
+                  Buyer RFQ Opportunities ({directoryLeadItems.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Public purchase requests from trade directories. These are not verified company buyers; company/contact details may be hidden by the directory and these records are not saved to your Buyer CRM.
+                </p>
+                <div className="divide-y divide-sky-100 rounded-lg border border-sky-200 bg-sky-50/30">
+                  {directoryLeadItems.map((lead) => (
+                    <div key={lead.sourceUrl} className="space-y-1.5 p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-900">{lead.title}</div>
+                        <a href={lead.sourceUrl} target="_blank" rel="noreferrer" className="font-medium text-blue-600 hover:underline">
+                          Open RFQ
+                        </a>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-slate-600">
+                        <span>Country: {lead.targetCountry}</span>
+                        {lead.location && <span>Location: {lead.location}</span>}
+                        {!lead.location && lead.cityMatch === 'NOT_CONFIRMED' && <span>Target city not confirmed</span>}
+                        {lead.buyerName && <span>Buyer: {lead.buyerName}</span>}
+                        {!lead.companyName && <span>Company: Not publicly disclosed</span>}
+                        {lead.quantity && <span>Quantity: {lead.quantity}</span>}
+                        <span>Posted: {new Date(lead.postedAt).toLocaleDateString()}</span>
+                        {lead.expiresAt && <span>Expires: {new Date(lead.expiresAt).toLocaleDateString()}</span>}
+                      </div>
+                      <p className="line-clamp-3 text-slate-700">{lead.requirement}</p>
+                      <div className="text-[11px] text-slate-400">Source: {lead.sourceDirectory} · RFQ is unverified until independently confirmed.</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
 
             {qualifiedItems.length > 0 && (
