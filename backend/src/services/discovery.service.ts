@@ -14,6 +14,7 @@ import { safeFetchPublicUrl } from '../utils/safe-fetch.js';
 import {
   KNOWN_DATA_PROVIDER_DOMAINS,
   KNOWN_DIRECTORY_DOMAINS,
+  KNOWN_SUPPLIER_DOMAINS,
   SOCIAL_AND_MARKETPLACE_DOMAINS,
   classifySearchCandidatesBatch,
   evaluateBuyerQualification,
@@ -22,6 +23,7 @@ import {
   isLikelyArticleOrCategoryPage,
   isSocialOrMarketplaceHost,
   isThirdPartyListingHost,
+  isKnownSupplierHost,
   type ClassificationFailure,
   type ClassificationInputItem,
   type ClassifiedCandidate,
@@ -81,6 +83,7 @@ interface SearchResultItem {
   title: string;
   url: string;
   snippet: string;
+  directorySourceUrl?: string;
 }
 
 export interface SearchGeoOptions {
@@ -515,6 +518,7 @@ function buildExclusionSuffix(): string {
     new Set([
       ...KNOWN_DIRECTORY_DOMAINS,
       ...KNOWN_DATA_PROVIDER_DOMAINS,
+      ...KNOWN_SUPPLIER_DOMAINS,
       ...SOCIAL_AND_MARKETPLACE_DOMAINS,
       ...NON_BUYER_INFORMATION_DOMAINS,
     ]),
@@ -638,6 +642,140 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
   }
 
   return Array.from(new Set(candidates)).slice(0, MAX_DISCOVERY_QUERIES);
+}
+
+const MAX_DIRECTORY_LISTING_PAGES = 3;
+const MAX_BUYER_LEADS_PER_DIRECTORY_PAGE = 8;
+
+export function isBuyerDirectoryCategoryUrl(url: string): boolean {
+  if (!isDirectoryHost(url)) return false;
+  try {
+    const pathname = new URL(url).pathname;
+    return /\/(?:buyers?|importers?)\/[^/?#]+/i.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Convert individual buyer/importer cards from a B2B directory category page
+ * into company-site candidates. The directory is never saved as a buyer; a
+ * lead is emitted only with buyer intent, product relevance, a company name,
+ * and an explicit external company-website link.
+ */
+export function parseBuyerDirectoryListingHtml(
+  html: string,
+  directoryUrl: string,
+  sourceTitle: string,
+  productName: string,
+): SearchResultItem[] {
+  const directoryDomain = extractDomain(directoryUrl);
+  if (!directoryDomain) return [];
+
+  const $ = cheerio.load(html);
+  $('script, style, noscript, nav, header, footer, aside').remove();
+
+  const normalizedProduct = stripOriginPrefix(productName) ?? productName;
+  const productTerms = Array.from(
+    new Set(
+      normalizedProduct
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((word) => word.length >= 3 && !['and', 'the', 'for', 'with'].includes(word)),
+    ),
+  );
+  const results: SearchResultItem[] = [];
+  const seenDomains = new Set<string>();
+  const buyerIntent = /\b(importers?|importing|buyers?|buyer|purchase|purchasing|procurement|sourcing|seeking|looking to buy|want to buy|buying lead|buying requirement)\b/i;
+  const websiteLabel = /\b(website|visit site|visit website|official site|company site|web site)\b/i;
+  const genericNames = /^(website|visit website|official website|view details|read more|contact us|learn more)$/i;
+
+  for (const anchor of $('a[href]').toArray()) {
+    if (results.length >= MAX_BUYER_LEADS_PER_DIRECTORY_PAGE) break;
+
+    const $anchor = $(anchor);
+    const label = [
+      $anchor.text(),
+      $anchor.attr('aria-label') ?? '',
+      $anchor.attr('title') ?? '',
+    ].join(' ').replace(/\s+/g, ' ').trim();
+    if (!websiteLabel.test(label)) continue;
+
+    let target: URL;
+    try {
+      target = new URL($anchor.attr('href') ?? '', directoryUrl);
+    } catch {
+      continue;
+    }
+    if (!['http:', 'https:'].includes(target.protocol)) continue;
+    const targetDomain = extractDomain(target.href);
+    if (!targetDomain || targetDomain === directoryDomain || isThirdPartyListingHost(target.href) || isKnownSupplierHost(target.href)) {
+      continue;
+    }
+
+    const card = $anchor.closest(
+      'article, tr, li, [class*="buyer-card"], [class*="buyer-listing"], [class*="lead-card"], [class*="listing-card"], [class*="company-card"]',
+    ).first();
+    if (!card.length) continue;
+
+    const cardText = card.text().replace(/\s+/g, ' ').trim();
+    if (!buyerIntent.test(cardText)) continue;
+    const matchingProductTerms = productTerms.filter((term) => cardText.toLowerCase().includes(term));
+    if (matchingProductTerms.length < Math.min(2, productTerms.length)) continue;
+
+    const heading = card.find('h1, h2, h3, h4, [class*="company-name"], [class*="company_name"]').first().text().trim();
+    const internalCompanyLink = card.find('a[href]').toArray().find((candidateAnchor) => {
+      let candidateDomain: string | null = null;
+      try {
+        candidateDomain = extractDomain(new URL($(candidateAnchor).attr('href') ?? '', directoryUrl).href);
+      } catch {
+        return false;
+      }
+      const candidateText = $(candidateAnchor).text().replace(/\s+/g, ' ').trim();
+      return candidateDomain === directoryDomain && candidateText.length >= 3 && candidateText.length <= 120 && !genericNames.test(candidateText);
+    });
+    const companyName = (heading || (internalCompanyLink ? $(internalCompanyLink).text() : '')).replace(/\s+/g, ' ').trim();
+    if (companyName.length < 3 || companyName.length > 140 || genericNames.test(companyName)) continue;
+    if (seenDomains.has(targetDomain)) continue;
+
+    const companyWebsite = normalizeWebsiteUrl(target.href);
+    if (!companyWebsite) continue;
+    seenDomains.add(targetDomain);
+    results.push({
+      title: companyName,
+      url: companyWebsite,
+      snippet: \`B2B buyer listing evidence: \${cardText.slice(0, 900)} Directory source: \${directoryUrl} Search result: \${sourceTitle}\`,
+      directorySourceUrl: directoryUrl,
+    });
+  }
+
+  return results;
+}
+
+async function expandBuyerDirectoryPage(
+  item: SearchResultItem,
+  productName: string,
+): Promise<SearchResultItem[]> {
+  try {
+    const response = await safeFetchPublicUrl(item.url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; GlobalExportIntelligence/1.0)',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok || !(response.headers.get('content-type') ?? '').includes('text/html')) {
+      return [];
+    }
+    const html = await readLimitedResponseText(response, env.DISCOVERY_MAX_HTML_BYTES);
+    return parseBuyerDirectoryListingHtml(html, item.url, item.title, productName);
+  } catch (err) {
+    logger.info(
+      { url: item.url, error: err instanceof Error ? err.message : 'Directory fetch failed' },
+      'Skipping inaccessible B2B buyer listing page',
+    );
+    return [];
+  }
 }
 
 export async function findDuplicateBuyer(candidate: {
@@ -770,14 +908,66 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     const cleanUrl = normalizeWebsiteUrl(item.url);
     const domain = extractDomain(item.url);
     if (!cleanUrl || !domain) continue;
-    if (seenUrls.has(cleanUrl) || seenDomains.has(domain)) continue;
+    if (seenUrls.has(cleanUrl)) continue;
+    // A directory can host many different buyer-listing pages; do not collapse
+    // every path on that host into a single search result.
+    if (!isDirectoryHost(item.url) && seenDomains.has(domain)) continue;
     seenUrls.add(cleanUrl);
-    seenDomains.add(domain);
+    if (!isDirectoryHost(item.url)) seenDomains.add(domain);
     searchResults.push(item);
     if (searchResults.length >= limit) break;
   }
 
-  const excludedCandidates: ExcludedDiscoveryCandidate[] = [];
+  const expandableDirectoryPages = searchResults
+    .filter((item) => isBuyerDirectoryCategoryUrl(item.url))
+    .slice(0, MAX_DIRECTORY_LISTING_PAGES);
+  const expandedDirectoryResults = await Promise.all(
+    expandableDirectoryPages.map((item) => expandBuyerDirectoryPage(item, input.productName)),
+  );
+  const expandedBySource = new Map(
+    expandableDirectoryPages.map((item, index) => [normalizeWebsiteUrl(item.url) ?? item.url, expandedDirectoryResults[index]]),
+  );
+  const preExcludedDirectoryCandidates: ExcludedDiscoveryCandidate[] = [];
+  const expandedSearchResults: SearchResultItem[] = [];
+
+  for (const item of searchResults) {
+    const key = normalizeWebsiteUrl(item.url) ?? item.url;
+    if (expandedBySource.has(key)) {
+      const leads = expandedBySource.get(key) ?? [];
+      if (leads.length > 0) {
+        expandedSearchResults.push(...leads);
+      } else {
+        preExcludedDirectoryCandidates.push({
+          title: item.title,
+          companyName: null,
+          sourceUrl: item.url,
+          officialWebsite: null,
+          entityType: 'DIRECTORY',
+          buyerSuitability: 'NOT_A_BUYER',
+          confidenceScore: 0,
+          exclusionReason: 'Excluded: B2B directory page did not expose an individual buyer with an official company website.',
+          evidence: 'The category page was checked for named buyer cards and explicit company website links; none could be verified.',
+        });
+      }
+    } else {
+      expandedSearchResults.push(item);
+    }
+  }
+
+  // Prefer direct company sites, then directory-derived company sites. Save at
+  // most one candidate per domain and never classify a directory as a buyer.
+  const finalSearchResults: SearchResultItem[] = [];
+  const finalSeenDomains = new Set<string>();
+  for (const item of expandedSearchResults) {
+    const cleanUrl = normalizeWebsiteUrl(item.url);
+    const domain = extractDomain(item.url);
+    if (!cleanUrl || !domain || isThirdPartyListingHost(item.url) || finalSeenDomains.has(domain)) continue;
+    finalSeenDomains.add(domain);
+    finalSearchResults.push(item);
+    if (finalSearchResults.length >= limit) break;
+  }
+
+  const excludedCandidates: ExcludedDiscoveryCandidate[] = [...preExcludedDirectoryCandidates];
   const candidatesToClassify: Array<{
     item: SearchResultItem;
     cleanUrl: string;
@@ -785,10 +975,25 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     classificationInput: ClassificationInputItem;
   }> = [];
 
-  for (const item of searchResults) {
+  for (const item of finalSearchResults) {
     const cleanUrl = normalizeWebsiteUrl(item.url);
     const domain = extractDomain(item.url);
     if (!cleanUrl || !domain) continue;
+
+    if (isKnownSupplierHost(cleanUrl)) {
+      excludedCandidates.push({
+        title: item.title,
+        companyName: item.title,
+        sourceUrl: item.url,
+        officialWebsite: cleanUrl,
+        entityType: 'SUPPLIER',
+        buyerSuitability: 'NOT_A_BUYER',
+        confidenceScore: 100,
+        exclusionReason: 'Excluded: Known product supplier/manufacturer site with no independent evidence of importing or purchasing.',
+        evidence: `Domain ${domain} is on the verified product-side supplier exclusion list.`,
+      });
+      continue;
+    }
 
     if (isSocialOrMarketplaceHost(cleanUrl)) {
       excludedCandidates.push({
@@ -944,6 +1149,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
         verificationStatus: 'PENDING',
         rawExtractedData: {
           snippet: entry.item.snippet,
+          directorySourceUrl: entry.item.directorySourceUrl ?? null,
           pageDescription: officialMeta?.description ?? null,
           allEmails: officialMeta?.emails ?? [],
           allPhones: officialMeta?.phones ?? [],
@@ -1045,7 +1251,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     classificationFailures,
     duplicatesCount,
     counts: {
-      rawSearchResults: searchResults.length,
+      rawSearchResults: searchResults.length + expandedDirectoryResults.reduce((total, leads) => total + leads.length, 0),
       qualifiedNewBuyers: qualifiedBuyers.length,
       potentialBuyersNeedingReview: potentialBuyers.length,
       totalSavedBuyers: savedBuyers.length,
