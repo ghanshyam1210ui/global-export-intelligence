@@ -205,6 +205,10 @@ export function isKnownSupplierHost(urlOrDomain: string | null): boolean {
   return domainMatchesSet(extractDomain(urlOrDomain), KNOWN_SUPPLIER_DOMAINS);
 }
 
+export function isBagProduct(productName: string): boolean {
+  return /\\b(?:bag|bags|tote|totes)\\b/i.test(productName);
+}
+
 export function isThirdPartyListingHost(urlOrDomain: string | null): boolean {
   return (
     isSocialOrMarketplaceHost(urlOrDomain) ||
@@ -277,10 +281,11 @@ export function evaluateBuyerQualification(
   candidate: ClassifiedCandidate,
   minConfidenceScore: number = env.DISCOVERY_MIN_CONFIDENCE_SCORE,
   requestedBuyerType: BuyerType = 'IMPORTER',
+  productName?: string,
 ): QualificationDecision {
   const mappedBuyerType = mapEntityToBuyerType(candidate.entityType, requestedBuyerType);
 
-  if (isKnownSupplierHost(candidate.sourceUrl)) {
+  if (isBagProduct(productName ?? '') && isKnownSupplierHost(candidate.sourceUrl)) {
     return {
       qualified: false,
       statusCategory: 'EXCLUDED',

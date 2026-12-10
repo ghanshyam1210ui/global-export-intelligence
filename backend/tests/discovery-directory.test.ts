@@ -3,7 +3,7 @@ import {
   isBuyerDirectoryCategoryUrl,
   parseBuyerDirectoryListingHtml,
 } from '../src/services/discovery.service.js';
-import { isKnownSupplierHost } from '../src/services/discovery-classifier.service.js';
+import { isBagProduct, isKnownSupplierHost } from '../src/services/discovery-classifier.service.js';
 
 describe('B2B directory RFQ extraction', () => {
   const directoryUrl = 'https://www.exporthub.com/importers/cotton-shopping-bag/';
@@ -65,5 +65,7 @@ describe('B2B directory RFQ extraction', () => {
     expect(parseBuyerDirectoryListingHtml(html, directoryUrl, 'Cotton bag importers', 'Germany')).toHaveLength(0);
     expect(isKnownSupplierHost('https://pamusan.com/pages/wholesale-tote-bags-supplier')).toBe(true);
     expect(isKnownSupplierHost('https://totebagfactory.com/products/tote-case')).toBe(true);
+    expect(isBagProduct('Indian Cotton Tote Bags')).toBe(true);
+    expect(isBagProduct('Organic Turmeric Powder')).toBe(false);
   });
 });

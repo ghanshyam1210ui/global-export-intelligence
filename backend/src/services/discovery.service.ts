@@ -24,6 +24,7 @@ import {
   isSocialOrMarketplaceHost,
   isThirdPartyListingHost,
   isKnownSupplierHost,
+  isBagProduct,
   type ClassificationFailure,
   type ClassificationInputItem,
   type ClassifiedCandidate,
@@ -512,12 +513,13 @@ const SEARCH_EXCLUSION_TERMS = [
   '-filetype:pdf',
 ];
 
-function buildExclusionSuffix(): string {
+function buildExclusionSuffix(productName: string): string {
+  const supplierDomains = isBagProduct(productName) ? [...KNOWN_SUPPLIER_DOMAINS] : [];
   const excludedDomains = Array.from(
     new Set([
       ...KNOWN_DIRECTORY_DOMAINS,
       ...KNOWN_DATA_PROVIDER_DOMAINS,
-      ...KNOWN_SUPPLIER_DOMAINS,
+      ...supplierDomains,
       ...SOCIAL_AND_MARKETPLACE_DOMAINS,
       ...NON_BUYER_INFORMATION_DOMAINS,
     ]),
@@ -571,7 +573,7 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
   const roleTerms = BUYER_TYPE_SEARCH_TERMS[buyerType] ?? BUYER_TYPE_SEARCH_TERMS.IMPORTER;
   const city = input.targetCity?.trim() ?? '';
   const country = input.targetCountry.trim();
-  const exclusions = buildExclusionSuffix();
+  const exclusions = buildExclusionSuffix(input.productName);
   const targetMarket = [city, country].filter(Boolean);
   const purchaseIntentTerms = '("buying" OR "purchasing" OR "procurement" OR "sourcing")';
   const decisionMakerTerms =
@@ -1058,7 +1060,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     const domain = extractDomain(item.url);
     if (!cleanUrl || !domain) continue;
 
-    if (isKnownSupplierHost(cleanUrl)) {
+    if (isBagProduct(input.productName) && isKnownSupplierHost(cleanUrl)) {
       excludedCandidates.push({
         title: item.title,
         companyName: item.title,
@@ -1152,6 +1154,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       classifiedCandidate,
       env.DISCOVERY_MIN_CONFIDENCE_SCORE,
       input.buyerType ?? 'IMPORTER',
+      input.productName,
     );
     if (!decision.qualified || !classifiedCandidate.companyName) {
       excludedCandidates.push({

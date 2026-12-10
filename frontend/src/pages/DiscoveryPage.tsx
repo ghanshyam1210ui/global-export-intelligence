@@ -506,6 +506,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                         {lead.location && <span>Location: {lead.location}</span>}
                         {!lead.location && lead.cityMatch === 'NOT_CONFIRMED' && <span>Target city not confirmed</span>}
                         {lead.buyerName && <span>Buyer: {lead.buyerName}</span>}
+                        {lead.companyName && <span>Company: {lead.companyName}</span>}
                         {!lead.companyName && <span>Company: Not publicly disclosed</span>}
                         {lead.quantity && <span>Quantity: {lead.quantity}</span>}
                         <span>Posted: {new Date(lead.postedAt).toLocaleDateString()}</span>
