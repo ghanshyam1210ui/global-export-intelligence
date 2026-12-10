@@ -7,6 +7,18 @@ import { logger } from '../utils/logger.js';
 import { mapGeminiError } from './ai.service.js';
 
 const GEMINI_CLASSIFICATION_TIMEOUT_MS = 25_000;
+const GEMINI_CLASSIFICATION_MAX_ATTEMPTS = 3;
+const GEMINI_CLASSIFICATION_RETRY_BASE_DELAY_MS = 1_000;
+
+function isRetryableGeminiClassificationError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    /\\b(500|502|503|504)\\b/.test(message) ||
+    message.includes('service unavailable') ||
+    message.includes('temporarily unavailable') ||
+    message.includes('high demand')
+  );
+}
 
 export const ENTITY_CLASSIFICATIONS = [
   'IMPORTER',
@@ -367,21 +379,63 @@ export async function classifySearchCandidatesBatch(
     const prompt = buildClassificationPrompt(batch, context);
 
     try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('Gemini API request timeout')), GEMINI_CLASSIFICATION_TIMEOUT_MS);
-      });
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | undefined;
+      let lastRequestError: unknown;
 
-      const response = await Promise.race([
-        ai.models.generateContent({
-          model: env.GEMINI_MODEL,
-          contents: prompt,
-          config: {
-            responseMimeType: 'application/json',
-            temperature: 0.1,
-          },
-        }),
-        timeoutPromise,
-      ]);
+      for (let attempt = 1; attempt <= GEMINI_CLASSIFICATION_MAX_ATTEMPTS; attempt += 1) {
+        let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(
+            () => reject(new Error('Gemini API request timeout')),
+            GEMINI_CLASSIFICATION_TIMEOUT_MS,
+          );
+        });
+
+        try {
+          response = await Promise.race([
+            ai.models.generateContent({
+              model: env.GEMINI_MODEL,
+              contents: prompt,
+              config: {
+                responseMimeType: 'application/json',
+                temperature: 0.1,
+              },
+            }),
+            timeoutPromise,
+          ]);
+          break;
+        } catch (requestError) {
+          lastRequestError = requestError;
+          const shouldRetry =
+            attempt < GEMINI_CLASSIFICATION_MAX_ATTEMPTS &&
+            isRetryableGeminiClassificationError(requestError);
+
+          if (!shouldRetry) {
+            throw requestError;
+          }
+
+          const delayMs = GEMINI_CLASSIFICATION_RETRY_BASE_DELAY_MS * attempt;
+          const mapped = mapGeminiError(requestError);
+          logger.warn(
+            {
+              code: mapped.code,
+              attempt,
+              nextAttempt: attempt + 1,
+              maxAttempts: GEMINI_CLASSIFICATION_MAX_ATTEMPTS,
+              delayMs,
+              batchCount: batch.length,
+            },
+            'Gemini classification temporarily unavailable; retrying batch',
+          );
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        } finally {
+          if (timeoutHandle) clearTimeout(timeoutHandle);
+        }
+      }
+
+      if (!response) {
+        throw lastRequestError ?? new Error('Gemini classification did not return a response');
+      }
 
       const rawText = response.text ?? '';
       let parsedJson: unknown;
