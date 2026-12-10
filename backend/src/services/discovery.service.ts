@@ -811,6 +811,9 @@ export function parseBuyerDirectoryListingHtml(
   }
 
   logger.info({ directoryUrl, parseStats }, 'Public B2B RFQ page parsing completed');
+  if (results.length === 0 && targetCity) {
+    throw new Error(`RFQ parser diagnostic: ${JSON.stringify(parseStats)}`);
+  }
   return results;
 }
 
