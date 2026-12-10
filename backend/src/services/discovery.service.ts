@@ -688,7 +688,7 @@ export function parseBuyerDirectoryListingHtml(
   const seenDomains = new Set<string>();
   const buyerIntent = /\b(importers?|importing|buyers?|buyer|purchase|purchasing|procurement|sourcing|seeking|looking to buy|want to buy|buying lead|buying requirement)\b/i;
   const websiteLabel = /\b(website|visit site|visit website|official site|company site|web site)\b/i;
-  const genericNames = /^(website|visit website|official website|view details|read more|contact us|learn more)$/i;
+  const genericNames = /^(website|visit website|official website|view details|read more|contact us|learn more|buyer profile|company profile|view profile|profile|details)$/i;
 
   for (const anchor of $('a[href]').toArray()) {
     if (results.length >= MAX_BUYER_LEADS_PER_DIRECTORY_PAGE) break;
@@ -924,8 +924,13 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   const expandedDirectoryResults = await Promise.all(
     expandableDirectoryPages.map((item) => expandBuyerDirectoryPage(item, input.productName)),
   );
-  const expandedBySource = new Map(
-    expandableDirectoryPages.map((item, index) => [normalizeWebsiteUrl(item.url) ?? item.url, expandedDirectoryResults[index]]),
+  const expandedBySource = new Map<string, SearchResultItem[]>(
+    expandableDirectoryPages.map(
+      (item, index): [string, SearchResultItem[]] => [
+        normalizeWebsiteUrl(item.url) ?? item.url,
+        expandedDirectoryResults[index],
+      ],
+    ),
   );
   const preExcludedDirectoryCandidates: ExcludedDiscoveryCandidate[] = [];
   const expandedSearchResults: SearchResultItem[] = [];
@@ -949,6 +954,18 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
           evidence: 'The category page was checked for named buyer cards and explicit company website links; none could be verified.',
         });
       }
+    } else if (isDirectoryHost(item.url)) {
+      preExcludedDirectoryCandidates.push({
+        title: item.title,
+        companyName: null,
+        sourceUrl: item.url,
+        officialWebsite: null,
+        entityType: 'DIRECTORY',
+        buyerSuitability: 'NOT_A_BUYER',
+        confidenceScore: 0,
+        exclusionReason: 'Excluded: B2B directory or third-party listing page; no verifiable individual buyer listing was extracted.',
+        evidence: 'Only an aggregator/list page was available, so it was not treated as a buyer company.',
+      });
     } else {
       expandedSearchResults.push(item);
     }
