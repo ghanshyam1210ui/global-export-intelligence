@@ -702,6 +702,10 @@ export function parseBuyerDirectoryListingHtml(
   const results: DirectoryBuyerLead[] = [];
   const seenUrls = new Set<string>();
   const buyingIntent = /\b(buyer|importer|importing|buy(?:ing)?|purchas(?:e|ing)|procurement|sourcing|quotation|quote|rfq|need|looking for|required quantity)\b/i;
+  const parseStats = {
+    anchorsSeen: 0, detailLinks: 0, cardsFound: 0, buyingIntentMatches: 0,
+    productMatches: 0, countryMatches: 0, currentDates: 0, cityMatches: 0, recordsEmitted: 0,
+  };
 
   const parseDate = (raw: string | undefined): string | null => {
     if (!raw) return null;
@@ -714,6 +718,7 @@ export function parseBuyerDirectoryListingHtml(
   };
 
   for (const anchor of $('a[href]').toArray()) {
+    parseStats.anchorsSeen += 1;
     const $anchor = $(anchor);
     const title = $anchor.text().replace(/\s+/g, ' ').trim();
     if (title.length < 6 || title.length > 180) continue;
@@ -730,6 +735,7 @@ export function parseBuyerDirectoryListingHtml(
     if (detailUrl.pathname === new URL(directoryUrl).pathname || /\/(?:login|signup|contact|inquire)\b/i.test(detailUrl.pathname)) {
       continue;
     }
+    parseStats.detailLinks += 1;
 
     let card = $anchor.parent();
     let cardText = '';
@@ -743,16 +749,21 @@ export function parseBuyerDirectoryListingHtml(
       }
       card = card.parent();
     }
-    if (!cardText || !buyingIntent.test(cardText)) continue;
+    if (!cardText) continue;
+    parseStats.cardsFound += 1;
+    if (!buyingIntent.test(cardText)) continue;
+    parseStats.buyingIntentMatches += 1;
 
     const combined = (title + ' ' + cardText).toLowerCase();
     const matchingTerms = productTerms.filter((term) => combined.includes(term));
     if (matchingTerms.length < Math.min(2, productTerms.length)) continue;
+    parseStats.productMatches += 1;
 
     const importTo = cardText.match(/\bImport To\s*[:|]?\s*([A-Za-z]{2})\b/i)?.[1];
     const countryLabel = cardText.match(/\bCountry(?:\/Region)?\s*[:|]?\s*([A-Za-z]{2,40})/i)?.[1];
     const recordCountryCode = importTo?.toLowerCase() ?? resolveCountryCode((countryLabel ?? '').split(/\s+/)[0] ?? '');
     if (!recordCountryCode || recordCountryCode !== targetCountryCode) continue;
+    parseStats.countryMatches += 1;
 
     const postedRaw = cardText.match(/\b(?:Posted Date|Dated Posted)\s*[:|]?\s*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s*,?\s*[A-Za-z]{3,9}\s*,?\s*\d{4})/i)?.[1];
     const postedAt = parseDate(postedRaw);
@@ -763,6 +774,7 @@ export function parseBuyerDirectoryListingHtml(
     const expiresRaw = cardText.match(/\bExpire Date\s*[:|]?\s*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s*,?\s*[A-Za-z]{3,9}\s*,?\s*\d{4})/i)?.[1];
     const expiresAt = parseDate(expiresRaw);
     if (expiresAt && new Date(expiresAt).getTime() < Date.now()) continue;
+    parseStats.currentDates += 1;
 
     const address = cardText.match(/\bAddress\s*[:|]?\s*(.+?)(?=\s+(?:Country|Email|Mobile|Import To)\s*[:|]|$)/i)?.[1]?.trim() ?? null;
     const delivery = cardText.match(/\bDelivery to\s+([^.;]+)/i)?.[1]?.trim() ?? null;
@@ -771,6 +783,7 @@ export function parseBuyerDirectoryListingHtml(
     const hasSpecificLocation = Boolean(location && location.includes(',') && !/^(?:USA|United States|US)$/i.test(location));
     const cityMatches = Boolean(city && location && location.toLowerCase().includes(city.toLowerCase()));
     if (city && hasSpecificLocation && !cityMatches) continue;
+    if (cityMatches) parseStats.cityMatches += 1;
 
     const name = cardText.match(/\bName\s*[:|]\s*(.{2,80}?)(?=\s+(?:Address|Country|Email|Mobile|Buying Products)\s*[:|]|$)/i)?.[1]?.trim() ?? null;
     const company = cardText.match(/\bCompany Name\s*[:|]\s*(.{2,100}?)(?=\s+(?:Address|Country|Email|Mobile)\s*[:|]|$)/i)?.[1]?.trim() ?? null;
@@ -780,6 +793,7 @@ export function parseBuyerDirectoryListingHtml(
     if (!cleanUrl || seenUrls.has(cleanUrl)) continue;
     seenUrls.add(cleanUrl);
 
+    parseStats.recordsEmitted += 1;
     results.push({
       title,
       buyerName: name && !/^(contact buyer|procurement team)$/i.test(name) ? name : null,
@@ -796,6 +810,7 @@ export function parseBuyerDirectoryListingHtml(
     });
   }
 
+  logger.info({ directoryUrl, parseStats }, 'Public B2B RFQ page parsing completed');
   return results;
 }
 
