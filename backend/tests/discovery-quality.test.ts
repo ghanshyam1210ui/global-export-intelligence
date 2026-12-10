@@ -69,6 +69,7 @@ import {
   resolveOfficialWebsite,
   runBuyerDiscovery,
 } from '../src/services/discovery.service.js';
+import { classifySearchCandidatesBatch } from '../src/services/discovery-classifier.service.js';
 
 function htmlRes(text: string, status = 200): Response {
   return new Response(text, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -154,6 +155,92 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(res.duplicatesCount).toBe(1);
     expect(mockBuyerCreate).not.toHaveBeenCalled();
     expect(mockBuyerCRMUpsert).toHaveBeenCalledWith(expect.objectContaining({ where: { userId_buyerId: { userId: 'user_2', buyerId: 'existing_1' } } }));
+  });
+
+  it('retries a transient Gemini 503 and classifies the batch when service recovers', async () => {
+    vi.useFakeTimers();
+    try {
+      mockGenerateContent
+        .mockRejectedValueOnce(new Error('got status: 503 Service Unavailable; status: UNAVAILABLE'))
+        .mockResolvedValueOnce({
+          text: JSON.stringify({
+            results: [
+              {
+                index: 0,
+                companyName: 'Windy City Importers',
+                officialWebsite: 'https://windycityimporters.example',
+                entityType: 'IMPORTER',
+                buyerSuitability: 'BUYER',
+                confidenceScore: 88,
+                evidence: 'Imports cotton tote bags for US buyers.',
+                publicInfo: ['Chicago'],
+                missingInfo: [],
+                isGenericOrArticlePage: false,
+              },
+            ],
+          }),
+        });
+
+      const pending = classifySearchCandidatesBatch(
+        [{
+          index: 0,
+          title: 'Windy City Importers',
+          sourceUrl: 'https://windycityimporters.example',
+          snippet: 'Imports cotton tote bags in Chicago.',
+          pageTitle: null,
+          pageDescription: null,
+          pageTextExcerpt: null,
+          siteName: null,
+          isKnownDirectoryHost: false,
+          isKnownDataProviderHost: false,
+        }],
+        { productName: 'Cotton Tote Bags', targetCountry: 'USA', targetCity: 'Chicago', buyerType: 'IMPORTER' },
+      );
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      const result = await pending;
+
+      expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+      expect(result.failures).toHaveLength(0);
+      expect(result.classified.get(0)?.companyName).toBe('Windy City Importers');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops after three Gemini 503 attempts and returns a clear temporary-unavailability error', async () => {
+    vi.useFakeTimers();
+    try {
+      mockGenerateContent.mockRejectedValue(
+        new Error('got status: 503 Service Unavailable; status: UNAVAILABLE; high demand'),
+      );
+
+      const pending = classifySearchCandidatesBatch(
+        [{
+          index: 0,
+          title: 'Windy City Importers',
+          sourceUrl: 'https://windycityimporters.example',
+          snippet: 'Imports cotton tote bags in Chicago.',
+          pageTitle: null,
+          pageDescription: null,
+          pageTextExcerpt: null,
+          siteName: null,
+          isKnownDirectoryHost: false,
+          isKnownDataProviderHost: false,
+        }],
+        { productName: 'Cotton Tote Bags', targetCountry: 'USA', targetCity: 'Chicago', buyerType: 'IMPORTER' },
+      );
+
+      await vi.advanceTimersByTimeAsync(3_000);
+      const result = await pending;
+
+      expect(mockGenerateContent).toHaveBeenCalledTimes(3);
+      expect(result.classified.size).toBe(0);
+      expect(result.failures).toHaveLength(1);
+      expect(result.failures[0].error).toContain('temporarily unavailable due to high demand');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('handles Gemini invalid JSON and timeout without saving candidates as buyers', async () => {
