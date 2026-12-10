@@ -704,13 +704,7 @@ export function parseBuyerDirectoryListingHtml(
   const results: DirectoryBuyerLead[] = [];
   const seenUrls = new Set<string>();
   const buyingIntent = /\b(buyer|importer|importing|buy(?:ing)?|purchas(?:e|ing)|procurement|sourcing|quotation|quote|rfq|need|looking for|required quantity)\b/i;
-  const parseStats = {
-    anchorsSeen: 0, detailLinks: 0, parentNodesSeen: 0, ancestorDateMatches: 0,
-    ancestorCountryMatches: 0, ancestorBothMatches: 0, ancestorWithinLimit: 0,
-    parentSample: [] as string[],
-    cardsFound: 0, buyingIntentMatches: 0, productMatches: 0, countryMatches: 0,
-    currentDates: 0, cityMatches: 0, recordsEmitted: 0,
-  };
+
 
   const parseDate = (raw: string | undefined): string | null => {
     if (!raw) return null;
@@ -723,7 +717,6 @@ export function parseBuyerDirectoryListingHtml(
   };
 
   for (const anchor of $('a[href]').toArray()) {
-    parseStats.anchorsSeen += 1;
     const $anchor = $(anchor);
     const title = $anchor.text().replace(/\s+/g, ' ').trim();
     if (title.length < 6 || title.length > 180) continue;
@@ -740,53 +733,40 @@ export function parseBuyerDirectoryListingHtml(
     if (detailUrl.pathname === new URL(directoryUrl).pathname || /\/(?:login|signup|contact|inquire)\b/i.test(detailUrl.pathname)) {
       continue;
     }
-    parseStats.detailLinks += 1;
 
     const parentTexts = $anchor
       .parents()
       .toArray()
       .map((parent) => $(parent).text().replace(/\s+/g, ' ').trim());
-    if (parseStats.parentSample.length === 0) parseStats.parentSample = parentTexts.map((value) => value.slice(0, 500));
-    parseStats.parentNodesSeen += parentTexts.length;
     const cardText =
       parentTexts.find((candidateText) => {
-        const hasDate = /\b(?:Posted Date|Dated Posted)\s*[:|]?\s*/i.test(candidateText);
-        const hasCountry = /\b(?:Import To|Country(?:\/Region)?)\s*[:|]?\s*/i.test(candidateText);
-        if (hasDate) parseStats.ancestorDateMatches += 1;
-        if (hasCountry) parseStats.ancestorCountryMatches += 1;
-        if (hasDate && hasCountry) parseStats.ancestorBothMatches += 1;
-        if (hasDate && hasCountry && candidateText.length <= 5000) {
-          parseStats.ancestorWithinLimit += 1;
-          return true;
-        }
-        return false;
+        // Adjacent directory fields can be concatenated without whitespace,
+        // for example: "Import To: USPosted Date: 24 Nov 2026".
+        const hasDate = /(?:Posted Date|Dated Posted)\s*[:|]?\s*/i.test(candidateText);
+        const hasCountry = /(?:Import To|Country(?:\/Region)?)\s*[:|]?\s*/i.test(candidateText);
+        return hasDate && hasCountry && candidateText.length <= 5000;
       }) ?? '';
     if (!cardText) continue;
-    parseStats.cardsFound += 1;
     if (!buyingIntent.test(cardText)) continue;
-    parseStats.buyingIntentMatches += 1;
 
     const combined = (title + ' ' + cardText).toLowerCase();
     const matchingTerms = productTerms.filter((term) => combined.includes(term));
     if (matchingTerms.length < Math.min(2, productTerms.length)) continue;
-    parseStats.productMatches += 1;
 
-    const importTo = cardText.match(/\bImport To\s*[:|]?\s*([A-Za-z]{2})\b/i)?.[1];
+    const importTo = cardText.match(/Import To\s*[:|]?\s*([A-Za-z]{2})(?=\s|Posted Date|Expire Date|$)/i)?.[1];
     const countryLabel = cardText.match(/\bCountry(?:\/Region)?\s*[:|]?\s*([A-Za-z]{2,40})/i)?.[1];
     const recordCountryCode = importTo?.toLowerCase() ?? resolveCountryCode((countryLabel ?? '').split(/\s+/)[0] ?? '');
     if (!recordCountryCode || recordCountryCode !== targetCountryCode) continue;
-    parseStats.countryMatches += 1;
 
-    const postedRaw = cardText.match(/\b(?:Posted Date|Dated Posted)\s*[:|]?\s*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s*,?\s*[A-Za-z]{3,9}\s*,?\s*\d{4})/i)?.[1];
+    const postedRaw = cardText.match(/(?:Posted Date|Dated Posted)\s*[:|]?\s*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s*,?\s*[A-Za-z]{3,9}\s*,?\s*\d{4})/i)?.[1];
     const postedAt = parseDate(postedRaw);
     if (!postedAt) continue;
     const ageMs = Date.now() - new Date(postedAt).getTime();
     if (ageMs > MAX_DIRECTORY_RFQ_AGE_DAYS * 24 * 60 * 60 * 1000 || ageMs < -24 * 60 * 60 * 1000) continue;
 
-    const expiresRaw = cardText.match(/\bExpire Date\s*[:|]?\s*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s*,?\s*[A-Za-z]{3,9}\s*,?\s*\d{4})/i)?.[1];
+    const expiresRaw = cardText.match(/Expire Date\s*[:|]?\s*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s*,?\s*[A-Za-z]{3,9}\s*,?\s*\d{4})/i)?.[1];
     const expiresAt = parseDate(expiresRaw);
     if (expiresAt && new Date(expiresAt).getTime() < Date.now()) continue;
-    parseStats.currentDates += 1;
 
     const address = cardText.match(/\bAddress\s*[:|]?\s*(.+?)(?=\s+(?:Country|Email|Mobile|Import To)\s*[:|]|$)/i)?.[1]?.trim() ?? null;
     const delivery = cardText.match(/\bDelivery to\s+([^.;]+)/i)?.[1]?.trim() ?? null;
@@ -804,8 +784,6 @@ export function parseBuyerDirectoryListingHtml(
     const cleanUrl = normalizeWebsiteUrl(detailUrl.href);
     if (!cleanUrl || seenUrls.has(cleanUrl)) continue;
     seenUrls.add(cleanUrl);
-
-    parseStats.recordsEmitted += 1;
     results.push({
       title,
       buyerName: name && !/^(contact buyer|procurement team)$/i.test(name) ? name : null,
@@ -822,10 +800,6 @@ export function parseBuyerDirectoryListingHtml(
     });
   }
 
-  logger.info({ directoryUrl, parseStats }, 'Public B2B RFQ page parsing completed');
-  if (results.length === 0 && targetCity) {
-    throw new Error(`RFQ parser diagnostic: ${JSON.stringify(parseStats)}`);
-  }
   return results;
 }
 
