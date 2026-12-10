@@ -744,7 +744,7 @@ export function parseBuyerDirectoryListingHtml(
     results.push({
       title: companyName,
       url: companyWebsite,
-      snippet: \`B2B buyer listing evidence: \${cardText.slice(0, 900)} Directory source: \${directoryUrl} Search result: \${sourceTitle}\`,
+      snippet: 'B2B buyer listing evidence: ' + cardText.slice(0, 900) + ' Directory source: ' + directoryUrl + ' Search result: ' + sourceTitle,
       directorySourceUrl: directoryUrl,
     });
   }
