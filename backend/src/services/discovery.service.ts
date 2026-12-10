@@ -130,7 +130,7 @@ class SerperDiscoveryProvider implements DiscoveryProvider {
       .map((item) => ({
         title: item.title!,
         url: item.link!,
-        snippet: item.snippet ?? '',
+        snippet: 'B2B buyer listing evidence: ' + cardText.slice(0, 900) + ' Directory source: ' + directoryUrl + ' Search result: ' + sourceTitle,
       }));
   }
 }
@@ -961,7 +961,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   for (const item of expandedSearchResults) {
     const cleanUrl = normalizeWebsiteUrl(item.url);
     const domain = extractDomain(item.url);
-    if (!cleanUrl || !domain || isThirdPartyListingHost(item.url) || finalSeenDomains.has(domain)) continue;
+    if (!cleanUrl || !domain || isDirectoryHost(item.url) || finalSeenDomains.has(domain)) continue;
     finalSeenDomains.add(domain);
     finalSearchResults.push(item);
     if (finalSearchResults.length >= limit) break;

@@ -15,31 +15,23 @@ describe('B2B directory buyer lead extraction', () => {
   });
 
   it('extracts only named, product-relevant buying leads with explicit official-site links', () => {
-    const html = \`
-      <html><body>
-        <article class="buyer-listing-card">
-          <h3>Lakeview Promotional Imports LLC</h3>
-          <p>Chicago importer seeking cotton tote bags and reusable cotton shopping bags for corporate merchandise.</p>
-          <a href="/buyer/lakeview-imports">Buyer profile</a>
-          <a href="https://lakeviewimports.example/about" title="Company website">Website</a>
-        </article>
-        <article class="buyer-listing-card">
-          <h3>Westside Tote Factory</h3>
-          <p>Manufacturer and exporter of cotton tote bags. We sell wholesale products.</p>
-          <a href="https://westsidetotefactory.example">Website</a>
-        </article>
-        <article class="buyer-listing-card">
-          <h3>Unknown Buyer</h3>
-          <p>Importer looking for ceramic bowls. Not related to cotton bags.</p>
-          <a href="https://unknownbuyer.example">Website</a>
-        </article>
-        <article class="buyer-listing-card">
-          <h3>Unlinked Importer</h3>
-          <p>Importer seeking cotton tote bags.</p>
-          <a href="/buyer/unlinked">Buyer profile</a>
-        </article>
-      </body></html>
-    \`;
+    const html = [
+      '<html><body>',
+      '<article class="buyer-listing-card"><h3>Lakeview Promotional Imports LLC</h3>',
+      '<p>Chicago importer seeking cotton tote bags and reusable cotton shopping bags for corporate merchandise.</p>',
+      '<a href="/buyer/lakeview-imports">Buyer profile</a>',
+      '<a href="https://lakeviewimports.example/about" title="Company website">Website</a></article>',
+      '<article class="buyer-listing-card"><h3>Westside Tote Factory</h3>',
+      '<p>Manufacturer and exporter of cotton tote bags. We sell wholesale products.</p>',
+      '<a href="https://westsidetotefactory.example">Website</a></article>',
+      '<article class="buyer-listing-card"><h3>Unknown Buyer</h3>',
+      '<p>Importer looking for ceramic bowls. Not related to cotton bags.</p>',
+      '<a href="https://unknownbuyer.example">Website</a></article>',
+      '<article class="buyer-listing-card"><h3>Unlinked Importer</h3>',
+      '<p>Importer seeking cotton tote bags.</p>',
+      '<a href="/buyer/unlinked">Buyer profile</a></article>',
+      '</body></html>',
+    ].join('\n');
 
     const leads = parseBuyerDirectoryListingHtml(
       html,
