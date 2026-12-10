@@ -13,7 +13,7 @@ const GEMINI_CLASSIFICATION_RETRY_BASE_DELAY_MS = 1_000;
 function isRetryableGeminiClassificationError(err: unknown): boolean {
   const message = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
   return (
-    /\\b(500|502|503|504)\\b/.test(message) ||
+    ['500', '502', '503', '504'].some((status) => message.includes(status)) ||
     message.includes('service unavailable') ||
     message.includes('temporarily unavailable') ||
     message.includes('high demand')
