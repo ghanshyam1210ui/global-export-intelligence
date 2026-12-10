@@ -161,6 +161,24 @@ export const KNOWN_DATA_PROVIDER_DOMAINS = new Set([
   'tridge.com',
 ]);
 
+// Known product-side sellers that repeatedly appear in export discovery results.
+export const KNOWN_SUPPLIER_DOMAINS = new Set([
+  'pamusan.com',
+  'totebagfactory.com',
+  'totebagexpress.com',
+  'totebagmart.com',
+  'totebagmanufacture.com',
+  'wzbags.com',
+  'cordapparel.com',
+  'enviro-tote.com',
+  'bagsgeek.com',
+  'cottoncreations.com',
+  'dhali-ecobag.com',
+  'trenova.com',
+  'vadalo.com',
+  'bagsofbengal.com',
+]);
+
 function domainMatchesSet(domain: string | null, set: Set<string>): boolean {
   if (!domain) return false;
   const lower = domain.toLowerCase();
@@ -181,6 +199,14 @@ export function isDirectoryHost(urlOrDomain: string | null): boolean {
 
 export function isDataProviderHost(urlOrDomain: string | null): boolean {
   return domainMatchesSet(extractDomain(urlOrDomain), KNOWN_DATA_PROVIDER_DOMAINS);
+}
+
+export function isKnownSupplierHost(urlOrDomain: string | null): boolean {
+  return domainMatchesSet(extractDomain(urlOrDomain), KNOWN_SUPPLIER_DOMAINS);
+}
+
+export function isBagProduct(productName: string): boolean {
+  return /\b(?:bag|bags|tote|totes)\b/i.test(productName);
 }
 
 export function isThirdPartyListingHost(urlOrDomain: string | null): boolean {
@@ -255,8 +281,18 @@ export function evaluateBuyerQualification(
   candidate: ClassifiedCandidate,
   minConfidenceScore: number = env.DISCOVERY_MIN_CONFIDENCE_SCORE,
   requestedBuyerType: BuyerType = 'IMPORTER',
+  productName?: string,
 ): QualificationDecision {
   const mappedBuyerType = mapEntityToBuyerType(candidate.entityType, requestedBuyerType);
+
+  if (isBagProduct(productName ?? '') && isKnownSupplierHost(candidate.sourceUrl)) {
+    return {
+      qualified: false,
+      statusCategory: 'EXCLUDED',
+      exclusionReason: 'Excluded: Known product supplier/manufacturer site with no independent evidence of importing or purchasing.',
+      mappedBuyerType,
+    };
+  }
 
   if (candidate.entityType === 'DIRECTORY' || isDirectoryHost(candidate.sourceUrl)) {
     return {

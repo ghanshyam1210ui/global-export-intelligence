@@ -1,16 +1,20 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Layout } from './components/Layout';
 import { AuthPage } from './pages/AuthPage';
-import { OverviewPage } from './pages/OverviewPage';
-import { DiscoveryPage } from './pages/DiscoveryPage';
-import { BuyersCrmPage } from './pages/BuyersCrmPage';
-import { AutomationPage } from './pages/AutomationPage';
-import { CampaignsPage } from './pages/CampaignsPage';
-import { MarketIntelPage } from './pages/MarketIntelPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { AdminPage, IntegrationsPage, NotificationsPage, SettingsPage } from './pages/SystemPages';
+
+const OverviewPage = lazy(() => import('./pages/OverviewPage').then((module) => ({ default: module.OverviewPage })));
+const DiscoveryPage = lazy(() => import('./pages/DiscoveryPage').then((module) => ({ default: module.DiscoveryPage })));
+const BuyersCrmPage = lazy(() => import('./pages/BuyersCrmPage').then((module) => ({ default: module.BuyersCrmPage })));
+const AutomationPage = lazy(() => import('./pages/AutomationPage').then((module) => ({ default: module.AutomationPage })));
+const CampaignsPage = lazy(() => import('./pages/CampaignsPage').then((module) => ({ default: module.CampaignsPage })));
+const MarketIntelPage = lazy(() => import('./pages/MarketIntelPage').then((module) => ({ default: module.MarketIntelPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then((module) => ({ default: module.ReportsPage })));
+const AdminPage = lazy(() => import('./pages/SystemPages').then((module) => ({ default: module.AdminPage })));
+const IntegrationsPage = lazy(() => import('./pages/SystemPages').then((module) => ({ default: module.IntegrationsPage })));
+const NotificationsPage = lazy(() => import('./pages/SystemPages').then((module) => ({ default: module.NotificationsPage })));
+const SettingsPage = lazy(() => import('./pages/SystemPages').then((module) => ({ default: module.SettingsPage })));
 
 function ProtectedRoute({ children, adminOnly = false }: { children: React.ReactNode; adminOnly?: boolean }) {
   const { user, loading } = useAuth();
@@ -35,7 +39,9 @@ export function App() {
             path="/"
             element={
               <ProtectedRoute>
-                <Layout />
+                <Suspense fallback={<div className="flex min-h-[60vh] items-center justify-center text-sm text-slate-500">Loading GEI workspace...</div>}>
+                  <Layout />
+                </Suspense>
               </ProtectedRoute>
             }
           >
