@@ -121,8 +121,51 @@ router.post('/integrations/:providerKey/test', requireAuth, requireRole('ADMIN',
     ok = true;
     message = 'Public web discovery provider ready';
   } else if (providerKey === 'serper_search') {
-    ok = integrationAvailability.serper;
-    message = ok ? 'SERPER_API_KEY configured' : 'SERPER_API_KEY not set';
+    if (!integrationAvailability.serper) {
+      ok = false;
+      message = 'SERPER_API_KEY is not set in environment variables';
+    } else {
+      try {
+        const response = await fetch('https://google.serper.dev/search', {
+          method: 'POST',
+          headers: {
+            'X-API-KEY': env.SERPER_API_KEY,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ q: 'B2B importer wholesale', num: 1 }),
+          signal: AbortSignal.timeout(env.DISCOVERY_REQUEST_TIMEOUT_MS),
+        });
+
+        if (!response.ok) {
+          ok = false;
+          if (response.status === 401 || response.status === 403) {
+            message = `Serper rejected the API credentials or access (HTTP ${response.status}). Verify the API key and account status.`;
+          } else if (response.status === 429) {
+            message = 'Serper rate limit or search quota reached (HTTP 429). Check the Serper account quota.';
+          } else if (response.status >= 500) {
+            message = `Serper service is temporarily unavailable (HTTP ${response.status}). Try again later.`;
+          } else {
+            message = `Serper rejected the test request (HTTP ${response.status}). Check the integration settings.`;
+          }
+        } else {
+          const payload: unknown = await response.json();
+          const hasExpectedShape =
+            typeof payload === 'object' &&
+            payload !== null &&
+            'organic' in payload &&
+            Array.isArray((payload as { organic?: unknown }).organic);
+          ok = hasExpectedShape;
+          message = ok
+            ? 'Serper API connection successful'
+            : 'Serper returned an unexpected response format.';
+        }
+      } catch (err) {
+        ok = false;
+        message = err instanceof Error && err.name === 'TimeoutError'
+          ? 'Serper API request timed out. Try again later.'
+          : 'Serper network request failed. Check backend network access and try again.';
+      }
+    }
   } else if (providerKey === 'supabase_storage') {
     ok = integrationAvailability.supabase;
     message = ok ? 'Supabase Storage configured' : 'SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set';
