@@ -705,7 +705,6 @@ export function parseBuyerDirectoryListingHtml(
   const seenUrls = new Set<string>();
   const buyingIntent = /\b(buyer|importer|importing|buy(?:ing)?|purchas(?:e|ing)|procurement|sourcing|quotation|quote|rfq|need|looking for|required quantity)\b/i;
 
-
   const parseDate = (raw: string | undefined): string | null => {
     if (!raw) return null;
     const normalized = raw
@@ -775,7 +774,6 @@ export function parseBuyerDirectoryListingHtml(
     const hasSpecificLocation = Boolean(location && location.includes(',') && !/^(?:USA|United States|US)$/i.test(location));
     const cityMatches = Boolean(city && location && location.toLowerCase().includes(city.toLowerCase()));
     if (city && hasSpecificLocation && !cityMatches) continue;
-    if (cityMatches) parseStats.cityMatches += 1;
 
     const name = cardText.match(/\bName\s*[:|]\s*(.{2,80}?)(?=\s+(?:Address|Country|Email|Mobile|Buying Products)\s*[:|]|$)/i)?.[1]?.trim() ?? null;
     const company = cardText.match(/\bCompany Name\s*[:|]\s*(.{2,100}?)(?=\s+(?:Address|Country|Email|Mobile)\s*[:|]|$)/i)?.[1]?.trim() ?? null;
