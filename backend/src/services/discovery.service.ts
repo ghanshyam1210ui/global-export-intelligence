@@ -102,14 +102,13 @@ class SerperDiscoveryProvider implements DiscoveryProvider {
   async search(query: string, limit: number, geo?: SearchGeoOptions): Promise<SearchResultItem[]> {
     const payload: Record<string, unknown> = {
       q: query,
-      num: Math.min(limit, 20),
+      num: Math.min(limit, 10),
     };
     if (geo?.gl) {
       payload.gl = geo.gl;
     }
-    if (geo?.location) {
-      payload.location = geo.location;
-    }
+    // Serper's Google Search endpoint uses country-level "gl".
+    // The "location" field is for Places/Maps endpoints, not /search.
     const res = await fetch('https://google.serper.dev/search', {
       method: 'POST',
       headers: {
