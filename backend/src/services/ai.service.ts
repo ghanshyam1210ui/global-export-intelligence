@@ -77,7 +77,7 @@ export function mapGeminiError(err: unknown): AppError {
   if (lower.includes('not_found') || lower.includes('model') && lower.includes('not found') || lower.includes('404')) {
     return new AppError(`Configured Gemini model "${env.GEMINI_MODEL}" is unavailable.`, 503, 'GEMINI_MODEL_UNAVAILABLE');
   }
-  if (/\\b503\\b/.test(lower) || lower.includes('service unavailable') || lower.includes('high demand') || lower.includes('temporarily unavailable')) {
+  if (lower.includes('503') || lower.includes('service unavailable') || lower.includes('high demand') || lower.includes('temporarily unavailable')) {
     return new AppError(
       'Google Gemini is temporarily unavailable due to high demand. Automatic retries were attempted; please retry discovery in a few minutes.',
       503,
