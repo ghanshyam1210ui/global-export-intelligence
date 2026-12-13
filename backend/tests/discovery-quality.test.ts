@@ -392,19 +392,19 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(queries[0]).not.toContain('-site:importgenius.com');
     expect(queries[0].length).toBeLessThan(650);
     expect(queries[0]).toContain('-filetype:pdf');
-    expect(queries[2]).toContain('"Promotional Packaging"');
-    expect(queries[2]).toContain('"reusable bags"');
-    expect(queries[2]).not.toContain('bulk');
-    expect(queries[2]).not.toContain('"Textile & Retail"');
+    expect(queries[5]).toContain('"Promotional Packaging"');
+    expect(queries[5]).toContain('"reusable bags"');
+    expect(queries[5]).not.toContain('bulk');
+    expect(queries[5]).not.toContain('"Textile & Retail"');
 
     const singleContext = buildSearchQueries({
       productName: 'Cotton Tote Bags',
       productCategory: 'Textile & Retail',
       targetCountry: 'USA',
     });
-    expect(singleContext[2]).toContain('"retail buyer"');
-    expect(singleContext[2]).not.toContain('"Textile & Retail"');
-    expect(singleContext[2]).not.toContain('bulk');
+    expect(singleContext[3]).toContain('"retail buyer"');
+    expect(singleContext[3]).not.toContain('"Textile & Retail"');
+    expect(singleContext[3]).not.toContain('bulk');
 
     expect(resolveCountryCode('USA')).toBe('us');
     expect(resolveCountryCode('Unknownlandia')).toBeUndefined();
