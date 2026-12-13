@@ -359,12 +359,9 @@ export function evaluateBuyerQualification(
   // Use the source snippet/page text plus the classifier's evidence; do not
   // infer import activity solely from being a retailer, wholesaler or seller.
   if (requestedBuyerType === 'IMPORTER') {
-    const importEvidenceText = [
-      sourceEvidence,
-      candidate.evidence,
-      ...candidate.publicInfo,
-    ].filter(Boolean).join(' ');
-    if (!IMPORT_ACTIVITY_EVIDENCE.test(importEvidenceText)) {
+    // Qualification is based on retrieved source text only. The model's
+    // summary is useful for review, but must not manufacture import evidence.
+    if (!IMPORT_ACTIVITY_EVIDENCE.test(sourceEvidence)) {
       return {
         qualified: false,
         statusCategory: 'EXCLUDED',
