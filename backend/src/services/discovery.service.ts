@@ -953,7 +953,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   ];
 
   const activeProvider = providers.find((p) => p.isConfigured())!;
-  const rawSearchResults: SearchResultItem[] = [];
+  const searchResultBatches: SearchResultItem[][] = [];
   let providerUsed = activeProvider.name;
   let errorMessage: string | null = null;
   let hadSuccessfulQuery = false;
@@ -962,7 +962,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     const q = queries[i];
     try {
       const batchResults = await activeProvider.search(q, limit, geo);
-      rawSearchResults.push(...batchResults);
+      searchResultBatches.push(batchResults);
       hadSuccessfulQuery = true;
       errorMessage = null;
     } catch (err) {
@@ -972,7 +972,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
         try {
           const fallback = new PublicWebDiscoveryProvider();
           const fallbackResults = await fallback.search(q, limit, geo);
-          rawSearchResults.push(...fallbackResults);
+          searchResultBatches.push(fallbackResults);
           providerUsed = fallback.name;
           hadSuccessfulQuery = true;
           errorMessage = null;
@@ -983,6 +983,17 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       } else if (!hadSuccessfulQuery) {
         errorMessage = errMsg;
       }
+    }
+  }
+
+  // Interleave result batches so the first city-specific query cannot consume
+  // the entire candidate budget before national/synonym searches are considered.
+  const rawSearchResults: SearchResultItem[] = [];
+  const maxBatchLength = Math.max(0, ...searchResultBatches.map((batch) => batch.length));
+  for (let index = 0; index < maxBatchLength; index += 1) {
+    for (const batch of searchResultBatches) {
+      const item = batch[index];
+      if (item) rawSearchResults.push(item);
     }
   }
 
@@ -1330,6 +1341,24 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       },
     });
   }
+
+  logger.info(
+    {
+      provider: providerUsed,
+      queryCount: queries.length,
+      organicResultCount: rawSearchResults.length,
+      uniqueResultCount: searchResults.length,
+      companyPageCount: finalSearchResults.length,
+      directoryPageCount: preExcludedDirectoryCandidates.length,
+      rfqOpportunityCount: directoryBuyerLeads.length,
+      classifiedCount: classified.size,
+      classificationFailureCount: classificationFailures.length,
+      qualifiedCount: qualifiedBuyers.length,
+      potentialBuyerCount: potentialBuyers.length,
+      excludedCount: excludedCandidates.length,
+    },
+    'Buyer discovery search pipeline completed',
+  );
 
   return {
     search: searchRecord,
