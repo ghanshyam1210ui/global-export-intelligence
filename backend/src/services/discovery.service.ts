@@ -366,7 +366,7 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
   }
 }
 
-const MAX_DISCOVERY_QUERIES = 3;
+const MAX_DISCOVERY_QUERIES = 6;
 
 const COUNTRY_GL_CODES: Record<string, string> = {
   usa: 'us',
@@ -503,6 +503,19 @@ const BUYER_TYPE_SEARCH_TERMS: Record<BuyerType, string> = {
 
 const NON_BUYER_INFORMATION_DOMAINS = ['cbp.gov', 'trade.gov', 'govinfo.gov'];
 
+const SEARCH_EXCLUSION_DOMAINS = [
+  // Keep Google operators deliberately small. Large generated -site lists can
+  // make searches overly restrictive and were still returning these pages.
+  'alibaba.com',
+  'indiamart.com',
+  'tradeindia.com',
+  'tradewheel.com',
+  'exporthub.com',
+  'thomasnet.com',
+  'volza.com',
+  'seair.co.in',
+];
+
 const SEARCH_EXCLUSION_TERMS = [
   '-"import data"',
   '-"shipment data"',
@@ -513,18 +526,8 @@ const SEARCH_EXCLUSION_TERMS = [
   '-filetype:pdf',
 ];
 
-function buildExclusionSuffix(productName: string): string {
-  const supplierDomains = isBagProduct(productName) ? [...KNOWN_SUPPLIER_DOMAINS] : [];
-  const excludedDomains = Array.from(
-    new Set([
-      ...KNOWN_DIRECTORY_DOMAINS,
-      ...KNOWN_DATA_PROVIDER_DOMAINS,
-      ...supplierDomains,
-      ...SOCIAL_AND_MARKETPLACE_DOMAINS,
-      ...NON_BUYER_INFORMATION_DOMAINS,
-    ]),
-  ).sort();
-  const siteExclusions = excludedDomains.map((domain) => `-site:${domain}`);
+function buildExclusionSuffix(): string {
+  const siteExclusions = SEARCH_EXCLUSION_DOMAINS.map((domain) => `-site:${domain}`);
   return [...siteExclusions, ...SEARCH_EXCLUSION_TERMS].join(' ');
 }
 
@@ -564,54 +567,103 @@ function keepSpecificSearchContext(value: string): boolean {
   return words.length > 0 && words.some((word) => !GENERIC_SEARCH_CONTEXT_WORDS.has(word));
 }
 
+function buildProductSynonymGroup(baseProduct: string, originalProduct: string): string {
+  const normalized = baseProduct.toLowerCase();
+  const variants = [quotePhrase(baseProduct)];
+  if (isBagProduct(originalProduct)) {
+    if (/cotton/.test(normalized)) {
+      variants.push('"cotton shopping bags"', '"cotton bags"');
+    }
+    if (/tote/.test(normalized)) {
+      variants.push('"canvas tote bags"', '"reusable cotton bags"');
+    }
+    if (/canvas/.test(normalized)) {
+      variants.push('"cotton tote bags"');
+    }
+    if (!/cotton|canvas/.test(normalized)) {
+      variants.push('"reusable shopping bags"', '"promotional tote bags"');
+    }
+  }
+  return `(${Array.from(new Set(variants)).join(' OR ')})`;
+}
+
 export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
   const product = input.productName.trim();
-  // Buyers are in the target market; do not lead their search with the origin country
-  // (e.g. "Indian"), which disproportionately returns Indian manufacturers/exporters.
+  // Buyers are in the target market; keep origin-country wording out of the lead query.
   const baseProduct = stripOriginPrefix(product) ?? product;
   const buyerType = input.buyerType ?? 'IMPORTER';
   const roleTerms = BUYER_TYPE_SEARCH_TERMS[buyerType] ?? BUYER_TYPE_SEARCH_TERMS.IMPORTER;
   const city = input.targetCity?.trim() ?? '';
   const country = input.targetCountry.trim();
-  const exclusions = buildExclusionSuffix(input.productName);
-  const targetMarket = [city, country].filter(Boolean);
+  const exclusions = buildExclusionSuffix();
+  const localMarket = [city, country].filter(Boolean);
+  const countryMarket = [country].filter(Boolean);
   const purchaseIntentTerms = '("buying" OR "purchasing" OR "procurement" OR "sourcing")';
   const decisionMakerTerms =
     '("purchasing manager" OR "sourcing manager" OR "category buyer" OR "procurement manager")';
+  const productGroup = buildProductSynonymGroup(baseProduct, product);
 
   const candidates: string[] = [];
 
-  // Query 1: Product + selected buyer type + explicit purchasing intent.
+  // 1. Exact product + buyer role in the requested city.
   candidates.push(
-    [
-      quotePhrase(baseProduct),
-      roleTerms,
-      purchaseIntentTerms,
-      ...targetMarket,
-      exclusions,
-    ]
+    [quotePhrase(baseProduct), roleTerms, purchaseIntentTerms, ...localMarket, exclusions]
       .filter(Boolean)
       .join(' '),
   );
 
-  // Query 2: Search for buyer decision-makers rather than product sellers.
+  // 2. Exact product + decision-makers in the requested city.
+  candidates.push(
+    [quotePhrase(baseProduct), decisionMakerTerms, ...localMarket, exclusions]
+      .filter(Boolean)
+      .join(' '),
+  );
+
+  // 3. Search the whole destination country using natural product synonyms.
+  // This is the key fallback when a city-specific search is too restrictive.
+  candidates.push(
+    [productGroup, roleTerms, purchaseIntentTerms, ...countryMarket, exclusions]
+      .filter(Boolean)
+      .join(' '),
+  );
+
+  // 4. Broaden buyer vocabulary nationally without changing the target country.
   candidates.push(
     [
-      quotePhrase(baseProduct),
+      productGroup,
+      '("importer" OR "importers" OR "wholesale buyer" OR "retail buyer" OR "category buyer")',
       decisionMakerTerms,
-      ...targetMarket,
+      ...countryMarket,
       exclusions,
     ]
       .filter(Boolean)
       .join(' '),
   );
 
-  // Query 3: Retain only specific industry/product context; generic terms like
-  // "bulk" and "Textile & Retail" must not broaden the search through OR.
+  // 5. Reach likely purchasing channels (promotional merchandise, corporate
+  // gifting and retail packaging) while retaining product + buyer intent.
+  if (isBagProduct(product)) {
+    candidates.push(
+      [
+        productGroup,
+        '("promotional products" OR "branded merchandise" OR "corporate gifting" OR "retail packaging")',
+        '("purchasing" OR "sourcing" OR "procurement" OR "importer")',
+        ...countryMarket,
+        exclusions,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
+  }
+
+  // 6. Use genuinely specific user context; do not let generic labels such as
+  // "Textile & Retail" replace the actual buying intent.
   const contextTerms = Array.from(
-    new Set([input.productCategory, input.industry, ...(input.keywords ?? [])]
-      .map((term) => term?.trim() ?? '')
-      .filter((term) => term.length >= 4 && keepSpecificSearchContext(term))),
+    new Set(
+      [input.productCategory, input.industry, ...(input.keywords ?? [])]
+        .map((term) => term?.trim() ?? '')
+        .filter((term) => term.length >= 4 && keepSpecificSearchContext(term)),
+    ),
   );
   if (contextTerms.length > 0) {
     const contextGroup =
@@ -619,24 +671,7 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
         ? quotePhrase(contextTerms[0])
         : `(${contextTerms.map(quotePhrase).join(' OR ')})`;
     candidates.push(
-      [
-        quotePhrase(baseProduct),
-        contextGroup,
-        roleTerms,
-        ...targetMarket,
-        exclusions,
-      ]
-        .filter(Boolean)
-        .join(' '),
-    );
-  } else {
-    candidates.push(
-      [
-        quotePhrase(baseProduct),
-        '("retail buyer" OR "wholesale buyer" OR "category manager" OR "procurement team")',
-        ...targetMarket,
-        exclusions,
-      ]
+      [productGroup, contextGroup, purchaseIntentTerms, ...countryMarket, exclusions]
         .filter(Boolean)
         .join(' '),
     );
