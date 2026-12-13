@@ -76,7 +76,25 @@ describe('Discovery Audit & Qualification Thresholds', () => {
     expect(evaluateBuyerQualification({ companyName: 'Mfr', officialWebsite: 'https://mfr.example', entityType: 'MANUFACTURER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 90, evidence: 'Mfr', publicInfo: [], missingInfo: [], sourceUrl: 'https://mfr.example', isGenericOrArticlePage: false }, 60).qualified).toBe(false);
     expect(evaluateBuyerQualification({ companyName: null, officialWebsite: null, entityType: 'UNKNOWN', buyerSuitability: 'UNKNOWN', confidenceScore: 20, evidence: 'Unknown', publicInfo: [], missingInfo: [], sourceUrl: 'https://x.example', isGenericOrArticlePage: false }, 60).qualified).toBe(false);
     expect(evaluateBuyerQualification({ companyName: 'Co', officialWebsite: 'https://co.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 45, evidence: 'Weak', publicInfo: [], missingInfo: [], sourceUrl: 'https://co.example', isGenericOrArticlePage: false }, 60).qualified).toBe(false);
-    expect(evaluateBuyerQualification({ companyName: 'Distributor Co', officialWebsite: 'https://dist.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 75, evidence: 'Sources bulk spices', publicInfo: [], missingInfo: [], sourceUrl: 'https://dist.example', isGenericOrArticlePage: false }, 60).qualified).toBe(true);
+    expect(evaluateBuyerQualification({ companyName: 'Distributor Co', officialWebsite: 'https://dist.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 75, evidence: 'Sources bulk spices', publicInfo: [], missingInfo: [], sourceUrl: 'https://dist.example', isGenericOrArticlePage: false }, 60, 'DISTRIBUTOR').qualified).toBe(true);
+
+    const retailerWithoutImports = evaluateBuyerQualification(
+      { companyName: 'Retail Chain', officialWebsite: 'https://retail.example', entityType: 'RETAILER', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 90, evidence: 'Stocks and sells cotton tote bags', publicInfo: [], missingInfo: [], sourceUrl: 'https://retail.example', isGenericOrArticlePage: false },
+      60,
+      'IMPORTER',
+      'Cotton Tote Bags',
+      'Retail chain stocks and sells cotton tote bags.',
+    );
+    expect(retailerWithoutImports.qualified).toBe(false);
+
+    const importerWithSourceEvidence = evaluateBuyerQualification(
+      { companyName: 'Cotton Import House', officialWebsite: 'https://importer.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 90, evidence: 'Imports cotton tote bags from India', publicInfo: [], missingInfo: [], sourceUrl: 'https://importer.example', isGenericOrArticlePage: false },
+      60,
+      'IMPORTER',
+      'Cotton Tote Bags',
+      'Cotton Import House imports cotton tote bags from India.',
+    );
+    expect(importerWithSourceEvidence.qualified).toBe(true);
   });
 
   it('handles OTHER entity type qualification and validates query limit parameters safely', () => {

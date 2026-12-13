@@ -488,7 +488,7 @@ export function stripOriginPrefix(productName: string): string | null {
 }
 
 const BUYER_TYPE_SEARCH_TERMS: Record<BuyerType, string> = {
-  IMPORTER: '("importer" OR "importers" OR "importing" OR "procurement" OR "purchasing")',
+  IMPORTER: '("importer" OR "importers" OR "importing" OR "imports" OR "imported from")',
   WHOLESALER: '("wholesale buyer" OR "wholesaler" OR "stockist" OR "purchasing")',
   DISTRIBUTOR: '("distributor" OR "distributors" OR "stockist" OR "purchasing" OR "sourcing")',
   RETAILER: '("retail buyer" OR "category buyer" OR "merchandising" OR "purchasing")',
@@ -608,7 +608,7 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
 
   // 2. Exact product + decision-makers in the requested city.
   candidates.push(
-    [quotePhrase(baseProduct), decisionMakerTerms, ...localMarket, exclusions]
+    [quotePhrase(baseProduct), roleTerms, decisionMakerTerms, ...localMarket, exclusions]
       .filter(Boolean)
       .join(' '),
   );
@@ -621,15 +621,13 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
       .join(' '),
   );
 
-  // 4. Broaden buyer vocabulary nationally without changing the target country.
+  // 4. Broaden buyer vocabulary nationally without drifting into ordinary retail catalogues.
+  const countryBuyerTerms =
+    buyerType === 'IMPORTER'
+      ? '("importer" OR "importers" OR "importing" OR "imports" OR "imported from")'
+      : '("wholesale buyer" OR "retail buyer" OR "category buyer" OR "procurement manager")';
   candidates.push(
-    [
-      productGroup,
-      '("importer" OR "importers" OR "wholesale buyer" OR "retail buyer" OR "category buyer")',
-      decisionMakerTerms,
-      ...countryMarket,
-      exclusions,
-    ]
+    [productGroup, countryBuyerTerms, decisionMakerTerms, ...countryMarket, exclusions]
       .filter(Boolean)
       .join(' '),
   );
@@ -641,7 +639,9 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
       [
         productGroup,
         '("promotional products" OR "branded merchandise" OR "corporate gifting" OR "retail packaging")',
-        '("purchasing" OR "sourcing" OR "procurement" OR "importer")',
+        buyerType === 'IMPORTER'
+          ? '("importer" OR "importers" OR "importing" OR "imports")'
+          : '("purchasing" OR "sourcing" OR "procurement" OR "buyer")',
         ...countryMarket,
         exclusions,
       ]
@@ -665,7 +665,7 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
         ? quotePhrase(contextTerms[0])
         : `(${contextTerms.map(quotePhrase).join(' OR ')})`;
     candidates.push(
-      [productGroup, contextGroup, purchaseIntentTerms, ...countryMarket, exclusions]
+      [productGroup, contextGroup, roleTerms, purchaseIntentTerms, ...countryMarket, exclusions]
         .filter(Boolean)
         .join(' '),
     );
@@ -1164,11 +1164,20 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       classifiedCandidate.isGenericOrArticlePage = true;
     }
 
+    const sourceEvidence = [
+      entry.item.title,
+      entry.item.snippet,
+      entry.meta?.title,
+      entry.meta?.description,
+      entry.meta?.pageTextExcerpt,
+    ].filter(Boolean).join(' ');
+
     const decision = evaluateBuyerQualification(
       classifiedCandidate,
       env.DISCOVERY_MIN_CONFIDENCE_SCORE,
       input.buyerType ?? 'IMPORTER',
       input.productName,
+      sourceEvidence,
     );
     if (!decision.qualified || !classifiedCandidate.companyName) {
       excludedCandidates.push({

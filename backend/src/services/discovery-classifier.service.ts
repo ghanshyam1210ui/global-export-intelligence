@@ -277,11 +277,14 @@ export function mapEntityToBuyerType(
   }
 }
 
+const IMPORT_ACTIVITY_EVIDENCE = /\b(?:importer|importers|import|imports|imported|importing|importation)\b/i;
+
 export function evaluateBuyerQualification(
   candidate: ClassifiedCandidate,
   minConfidenceScore: number = env.DISCOVERY_MIN_CONFIDENCE_SCORE,
   requestedBuyerType: BuyerType = 'IMPORTER',
   productName?: string,
+  sourceEvidence = '',
 ): QualificationDecision {
   const mappedBuyerType = mapEntityToBuyerType(candidate.entityType, requestedBuyerType);
 
@@ -349,6 +352,23 @@ export function evaluateBuyerQualification(
       exclusionReason: 'Excluded: Insufficient evidence to determine buyer suitability.',
       mappedBuyerType,
     };
+  }
+
+  // An IMPORTER search is stricter than a general buyer search. A retail
+  // catalogue or product assortment is not evidence that a company imports.
+  // Use the source snippet/page text plus the classifier's evidence; do not
+  // infer import activity solely from being a retailer, wholesaler or seller.
+  if (requestedBuyerType === 'IMPORTER') {
+    // Qualification is based on retrieved source text only. The model's
+    // summary is useful for review, but must not manufacture import evidence.
+    if (!IMPORT_ACTIVITY_EVIDENCE.test(sourceEvidence)) {
+      return {
+        qualified: false,
+        statusCategory: 'EXCLUDED',
+        exclusionReason: 'Excluded: Importer search requires explicit evidence of import activity; selling or stocking the product alone does not qualify.',
+        mappedBuyerType,
+      };
+    }
   }
 
   if (candidate.confidenceScore < minConfidenceScore) {
@@ -553,8 +573,9 @@ SECURITY & GROUNDING RULES (MANDATORY):
 3. If an actual company name cannot be clearly established from the evidence, set "companyName": null and "entityType": "UNKNOWN". Do NOT copy a generic page title or article headline as a company name.
 4. Distinguish an official company website from a directory, marketplace, or third-party listing. Set "officialWebsite": null if the URL is a directory, data provider, blog, or if no official company domain is identifiable.
 5. A DISTRIBUTOR, WHOLESALER, RETAILER, or MANUFACTURER may be classified as "BUYER" or "POTENTIAL_BUYER" ONLY when there is evidence of relevant purchasing, importing, sourcing, or stocking activity for the target product/market. A pure exporter/supplier/manufacturer selling the product with no buying evidence must be "NOT_A_BUYER".
-6. Do NOT penalize or reject a genuine importer/buyer merely because an email address or phone number is missing from the snippet or page.
-7. Do NOT treat product category or search keywords as proof that a company is a buyer.
+6. When Preferred Buyer Type is IMPORTER, explicit company-specific import activity is mandatory. A retailer that merely lists, sells, carries, or stocks tote bags is NOT an importer unless the source explicitly shows that the company imports goods. Do not infer importer status from its size, brand reputation, product catalogue, store locations, or the fact that products are sold in the United States.
+7. Do NOT penalize or reject a genuine importer/buyer merely because an email address or phone number is missing from the snippet or page.
+8. Do NOT treat product category or search keywords as proof that a company is a buyer.
 
 Target Export Query:
 - Product: ${context.productName}
