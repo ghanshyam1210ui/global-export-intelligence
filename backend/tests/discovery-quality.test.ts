@@ -360,7 +360,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(meta.pageTextExcerpt!.length).toBeLessThanOrEqual(3500);
   });
 
-  it('generates max 3 diverse queries for origin-prefixed products and maps USA/Chicago search terms', () => {
+  it('generates six buyer-focused queries with a USA-wide fallback and maps USA/Chicago search terms', () => {
     const queries = buildSearchQueries({
       productName: 'Indian Cotton Tote Bags',
       productCategory: 'Textile & Retail',
@@ -371,7 +371,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
       keywords: ['reusable bags', 'bulk'],
     });
 
-    expect(queries).toHaveLength(3);
+    expect(queries).toHaveLength(6);
     expect(queries[0]).toContain('"Cotton Tote Bags"');
     expect(queries[0]).not.toContain('"Indian Cotton Tote Bags"');
     expect(queries[0]).toContain('Chicago');
@@ -380,33 +380,38 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(queries[1]).toContain('"purchasing manager"');
     expect(queries[1]).toContain('"category buyer"');
     expect(queries[1]).toContain('Chicago');
+    expect(queries[2]).toContain('"cotton shopping bags"');
+    expect(queries[2]).toContain('"cotton bags"');
+    expect(queries[2]).toContain('USA');
+    expect(queries[2]).not.toContain('Chicago');
+    expect(queries[3]).toContain('"retail buyer"');
+    expect(queries[4]).toContain('"corporate gifting"');
     expect(queries[0]).toContain('-site:alibaba.com');
-    expect(queries[0]).toContain('-site:importgenius.com');
-    expect(queries[0]).toContain('-site:zauba.com');
-    expect(queries[0]).toContain('-site:seair.co.in');
     expect(queries[0]).toContain('-site:thomasnet.com');
-    expect(queries[0]).toContain('-site:faire.com');
+    expect(queries[0]).toContain('-site:exporthub.com');
+    expect(queries[0]).not.toContain('-site:importgenius.com');
+    expect(queries[0].length).toBeLessThan(650);
     expect(queries[0]).toContain('-filetype:pdf');
-    expect(queries[2]).toContain('"Promotional Packaging"');
-    expect(queries[2]).toContain('"reusable bags"');
-    expect(queries[2]).not.toContain('bulk');
-    expect(queries[2]).not.toContain('"Textile & Retail"');
+    expect(queries[5]).toContain('"Promotional Packaging"');
+    expect(queries[5]).toContain('"reusable bags"');
+    expect(queries[5]).not.toContain('bulk');
+    expect(queries[5]).not.toContain('"Textile & Retail"');
 
     const singleContext = buildSearchQueries({
       productName: 'Cotton Tote Bags',
       productCategory: 'Textile & Retail',
       targetCountry: 'USA',
     });
-    expect(singleContext[2]).toContain('"retail buyer"');
-    expect(singleContext[2]).not.toContain('"Textile & Retail"');
-    expect(singleContext[2]).not.toContain('bulk');
+    expect(singleContext[3]).toContain('"retail buyer"');
+    expect(singleContext[3]).not.toContain('"Textile & Retail"');
+    expect(singleContext[3]).not.toContain('bulk');
 
     expect(resolveCountryCode('USA')).toBe('us');
     expect(resolveCountryCode('Unknownlandia')).toBeUndefined();
     expect(buildSerperLocation('USA', 'Chicago')).toBe('Chicago, Illinois, United States');
   });
 
-  it('caps Serper at 3 requests, sends gl without unsupported location & productCategory, deduplicates overlapping URLs, and preserves false-positive exclusions', async () => {
+  it('uses six Serper queries, sends gl without unsupported location, deduplicates overlapping URLs, and preserves false-positive exclusions', async () => {
     const dirUrl = `https://${'alibaba'}.com/showroom/tote-bags.html`;
     const dataUrl = `https://${'importgenius'}.com/importers/tote-bags`;
     const socialUrl = `https://${'facebook'}.com/totebags`;
@@ -461,10 +466,10 @@ describe('Buyer Discovery Quality Pipeline', () => {
       text: JSON.stringify({
         results: [
           { index: 0, companyName: 'Midwest Eco Bags Co', officialWebsite: 'https://midwestecobags.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 88, evidence: 'Imports bulk cotton tote bags into Chicago.', publicInfo: ['Chicago'], missingInfo: [], isGenericOrArticlePage: false },
-          { index: 1, companyName: 'Great Lakes Promo Distributors', officialWebsite: 'https://greatlakespromo.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'BUYER', confidenceScore: 84, evidence: 'Wholesale distributor sourcing bulk tote bags.', publicInfo: ['USA'], missingInfo: [], isGenericOrArticlePage: false },
-          { index: 2, companyName: 'TradeData', officialWebsite: null, entityType: 'DATA_PROVIDER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 97, evidence: 'Trade data provider.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
-          { index: 3, companyName: 'Jaipur Cotton Exports', officialWebsite: 'https://jaipurcotton.example', entityType: 'MANUFACTURER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 90, evidence: 'Manufacturer and exporter with no buying evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
-          { index: 4, companyName: 'Weak Evidence Trading', officialWebsite: 'https://weakevidence.example', entityType: 'IMPORTER', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 55, evidence: 'Insufficient evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 1, companyName: 'Jaipur Cotton Exports', officialWebsite: 'https://jaipurcotton.example', entityType: 'MANUFACTURER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 90, evidence: 'Manufacturer and exporter with no buying evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 2, companyName: 'Great Lakes Promo Distributors', officialWebsite: 'https://greatlakespromo.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'BUYER', confidenceScore: 84, evidence: 'Wholesale distributor sourcing bulk tote bags.', publicInfo: ['USA'], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 3, companyName: 'Weak Evidence Trading', officialWebsite: 'https://weakevidence.example', entityType: 'IMPORTER', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 55, evidence: 'Insufficient evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 4, companyName: 'TradeData', officialWebsite: null, entityType: 'DATA_PROVIDER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 97, evidence: 'Trade data provider.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
         ],
       }),
     });
@@ -480,7 +485,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
       userId: 'user_1',
     });
 
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
     for (const call of fetchSpy.mock.calls) {
       const body = JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
       expect(body.gl).toBe('us');
@@ -499,7 +504,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
   });
 
   it('clears stale search errors when a subsequent query succeeds, but preserves error when all queries fail', async () => {
-    // Case 1: Query 0 returns empty, Query 1 fails, Query 2 succeeds -> completed with null errorMessage
+    // Case 1: An early query fails but later country-wide queries succeed -> completed with null errorMessage
     let callIndex = 0;
     fetchSpy.mockImplementation(async () => {
       const idx = callIndex++;
