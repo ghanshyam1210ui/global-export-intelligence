@@ -111,7 +111,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
 
     mockSafeFetchPublicUrl.mockImplementation(async (url: string) => {
       if (url.includes('nordicspice')) return htmlRes('Nordic Spice Importers GmbH imports bulk spices.');
-      if (url.includes('alpinefoods')) return htmlRes('Alpine Food Distributors AG contact buy@alpinefoods.example');
+      if (url.includes('alpinefoods')) return htmlRes('Alpine Food Distributors AG imports bulk culinary spices for wholesale distribution. Contact buy@alpinefoods.example');
       return htmlRes('Page content');
     });
 
@@ -119,7 +119,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
       text: JSON.stringify({
         results: [
           { index: 0, companyName: 'Nordic Spice Importers GmbH', officialWebsite: 'https://nordicspice.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 91, evidence: 'Imports bulk spices into Hamburg.', publicInfo: ['Hamburg'], missingInfo: ['Email', 'Phone'], isGenericOrArticlePage: false },
-          { index: 1, companyName: 'Alpine Food Distributors AG', officialWebsite: 'https://alpinefoods.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 76, evidence: 'Distributor sourcing bulk culinary goods.', publicInfo: ['Email: buy@alpinefoods.example'], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 1, companyName: 'Alpine Food Distributors AG', officialWebsite: 'https://alpinefoods.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 76, evidence: 'Distributor importing bulk culinary spices for wholesale distribution.', publicInfo: ['Imports bulk culinary spices', 'Email: buy@alpinefoods.example'], missingInfo: [], isGenericOrArticlePage: false },
           { index: 2, companyName: 'India Turmeric Export Factory', officialWebsite: 'https://indiaspicefactory.example', entityType: 'MANUFACTURER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 88, evidence: 'Manufacturer/exporter with no buying evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
           { index: 3, companyName: null, officialWebsite: null, entityType: 'DIRECTORY', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 95, evidence: 'B2B directory.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
           { index: 4, companyName: 'TradeData', officialWebsite: null, entityType: 'DATA_PROVIDER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 96, evidence: 'Import-data provider.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
@@ -138,6 +138,80 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(res.search.resultsCount).toBe(2);
     expect(res.counts.rawSearchResults).toBe(6);
     expect(res.counts.totalSavedBuyers).toBe(2);
+  });
+
+  it('rejects Nordstrom and Michaels from an IMPORTER search when pages only show retail stock/catalogue activity', async () => {
+    const organic = [
+      {
+        title: 'Nordstrom',
+        link: 'https://www.nordstrom.com',
+        snippet: 'A major US retailer selling cotton blend tote bags from various brands.',
+      },
+      {
+        title: 'Michaels',
+        link: 'https://www.michaels.com',
+        snippet: 'Arts and crafts retail chain stocking tote bags and carryalls.',
+      },
+    ];
+
+    fetchSpy.mockImplementation(async () =>
+      new Response(JSON.stringify({ organic }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    mockSafeFetchPublicUrl.mockImplementation(async (url: string) => {
+      if (url.includes('nordstrom')) {
+        return htmlRes('Nordstrom is a major US retailer that sells cotton blend tote bags from various brands.');
+      }
+      return htmlRes('Michaels is an arts and crafts retailer that stocks tote bags and carryalls.');
+    });
+    mockGenerateContent.mockResolvedValueOnce({
+      text: JSON.stringify({
+        results: [
+          {
+            index: 0,
+            companyName: 'Nordstrom',
+            officialWebsite: 'https://www.nordstrom.com',
+            entityType: 'RETAILER',
+            buyerSuitability: 'POTENTIAL_BUYER',
+            confidenceScore: 90,
+            evidence: 'Major US retailer that sells cotton blend tote bags from various brands.',
+            publicInfo: ['Sells cotton blend tote bags from various brands.'],
+            missingInfo: ['Import activity', 'Public email', 'Public phone'],
+            isGenericOrArticlePage: false,
+          },
+          {
+            index: 1,
+            companyName: 'Michaels',
+            officialWebsite: 'https://www.michaels.com',
+            entityType: 'RETAILER',
+            buyerSuitability: 'POTENTIAL_BUYER',
+            confidenceScore: 90,
+            evidence: 'Arts and crafts retail chain that stocks tote bags and carryalls.',
+            publicInfo: ['Stocks tote bags and carryalls.'],
+            missingInfo: ['Import activity', 'Public email', 'Public phone'],
+            isGenericOrArticlePage: false,
+          },
+        ],
+      }),
+    });
+
+    const result = await runBuyerDiscovery({
+      productName: 'Indian Cotton Tote Bags',
+      targetCountry: 'United States',
+      targetCity: 'Chicago',
+      buyerType: 'IMPORTER',
+      userId: 'user_1',
+    });
+
+    expect(result.buyers).toHaveLength(0);
+    expect(result.qualifiedBuyers).toHaveLength(0);
+    expect(result.potentialBuyers).toHaveLength(0);
+    expect(result.excludedCandidates).toHaveLength(2);
+    expect(result.excludedCandidates.map((item) => item.companyName)).toEqual(['Nordstrom', 'Michaels']);
+    expect(result.excludedCandidates.every((item) => item.exclusionReason.includes('explicit evidence of import activity'))).toBe(true);
+    expect(mockBuyerCreate).not.toHaveBeenCalled();
   });
 
   it('skips duplicate buyers and links existing buyer to caller BuyerCRM', async () => {
@@ -384,7 +458,8 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(queries[2]).toContain('"cotton bags"');
     expect(queries[2]).toContain('USA');
     expect(queries[2]).not.toContain('Chicago');
-    expect(queries[3]).toContain('"retail buyer"');
+    expect(queries[3]).toContain('"importers"');
+    expect(queries[3]).not.toContain('"retail buyer"');
     expect(queries[4]).toContain('"corporate gifting"');
     expect(queries[0]).toContain('-site:alibaba.com');
     expect(queries[0]).toContain('-site:thomasnet.com');
@@ -402,7 +477,8 @@ describe('Buyer Discovery Quality Pipeline', () => {
       productCategory: 'Textile & Retail',
       targetCountry: 'USA',
     });
-    expect(singleContext[3]).toContain('"retail buyer"');
+    expect(singleContext[3]).toContain('"importers"');
+    expect(singleContext[3]).not.toContain('"retail buyer"');
     expect(singleContext[3]).not.toContain('"Textile & Retail"');
     expect(singleContext[3]).not.toContain('bulk');
 
@@ -435,7 +511,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
           JSON.stringify({
             organic: [
               { title: 'Midwest Eco Bags Wholesale', link: 'https://midwestecobags.example/wholesale', snippet: 'Wholesale cotton tote bags.' },
-              { title: 'Great Lakes Promo Distributors', link: 'https://greatlakespromo.example', snippet: 'Wholesale distributor sourcing bulk tote bags.' },
+              { title: 'Great Lakes Promo Distributors', link: 'https://greatlakespromo.example', snippet: 'Distributor importing reusable tote bags for US clients.' },
               { title: 'Trade Data Provider', link: dataUrl, snippet: 'Customs shipment data.' },
               { title: 'Social Page', link: socialUrl, snippet: 'Social page.' },
             ],
@@ -456,7 +532,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
 
     mockSafeFetchPublicUrl.mockImplementation(async (url: string) => {
       if (url.includes('midwestecobags')) return htmlRes('Midwest Eco Bags Co imports and distributes bulk cotton tote bags.');
-      if (url.includes('greatlakespromo')) return htmlRes('Great Lakes Promo Distributors sources reusable bags wholesale.');
+      if (url.includes('greatlakespromo')) return htmlRes('Great Lakes Promo Distributors imports reusable cotton bags for wholesale clients.');
       if (url.includes('jaipurcotton')) return htmlRes('Jaipur Cotton Exports is a leading manufacturer and exporter.');
       if (url.includes('weakevidence')) return htmlRes('Weak Evidence Trading general page.');
       return htmlRes('Page');
@@ -467,7 +543,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
         results: [
           { index: 0, companyName: 'Midwest Eco Bags Co', officialWebsite: 'https://midwestecobags.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 88, evidence: 'Imports bulk cotton tote bags into Chicago.', publicInfo: ['Chicago'], missingInfo: [], isGenericOrArticlePage: false },
           { index: 1, companyName: 'Jaipur Cotton Exports', officialWebsite: 'https://jaipurcotton.example', entityType: 'MANUFACTURER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 90, evidence: 'Manufacturer and exporter with no buying evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
-          { index: 2, companyName: 'Great Lakes Promo Distributors', officialWebsite: 'https://greatlakespromo.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'BUYER', confidenceScore: 84, evidence: 'Wholesale distributor sourcing bulk tote bags.', publicInfo: ['USA'], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 2, companyName: 'Great Lakes Promo Distributors', officialWebsite: 'https://greatlakespromo.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'BUYER', confidenceScore: 84, evidence: 'Distributor importing reusable cotton tote bags for US wholesale clients.', publicInfo: ['USA'], missingInfo: [], isGenericOrArticlePage: false },
           { index: 3, companyName: 'Weak Evidence Trading', officialWebsite: 'https://weakevidence.example', entityType: 'IMPORTER', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 55, evidence: 'Insufficient evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
           { index: 4, companyName: 'TradeData', officialWebsite: null, entityType: 'DATA_PROVIDER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 97, evidence: 'Trade data provider.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
         ],
