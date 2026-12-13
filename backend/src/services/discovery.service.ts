@@ -12,10 +12,6 @@ import {
 } from '../utils/normalize.js';
 import { safeFetchPublicUrl } from '../utils/safe-fetch.js';
 import {
-  KNOWN_DATA_PROVIDER_DOMAINS,
-  KNOWN_DIRECTORY_DOMAINS,
-  KNOWN_SUPPLIER_DOMAINS,
-  SOCIAL_AND_MARKETPLACE_DOMAINS,
   classifySearchCandidatesBatch,
   evaluateBuyerQualification,
   isDataProviderHost,
@@ -500,8 +496,6 @@ const BUYER_TYPE_SEARCH_TERMS: Record<BuyerType, string> = {
   TRADING_COMPANY: '("trading company" OR "importer" OR "purchasing" OR "sourcing")',
   PROCUREMENT_COMPANY: '("procurement" OR "sourcing manager" OR "purchasing manager" OR "buyer")',
 };
-
-const NON_BUYER_INFORMATION_DOMAINS = ['cbp.gov', 'trade.gov', 'govinfo.gov'];
 
 const SEARCH_EXCLUSION_DOMAINS = [
   // Keep Google operators deliberately small. Large generated -site lists can
