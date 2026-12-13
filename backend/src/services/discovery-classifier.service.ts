@@ -277,7 +277,7 @@ export function mapEntityToBuyerType(
   }
 }
 
-const IMPORT_ACTIVITY_EVIDENCE = /\\b(?:importer|importers|import|imports|imported|importing|importation)\\b/i;
+const IMPORT_ACTIVITY_EVIDENCE = /\b(?:importer|importers|import|imports|imported|importing|importation)\b/i;
 
 export function evaluateBuyerQualification(
   candidate: ClassifiedCandidate,
