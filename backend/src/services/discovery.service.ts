@@ -935,7 +935,7 @@ export function resolveOfficialWebsite(
   return domainMatchesCompany || siteNameMatchesCompany ? sourceUrl : null;
 }
 
-function hasExplicitCompanyCityEvidence(sourceEvidence: string, targetCity: string): boolean {
+export function hasExplicitCompanyCityEvidence(sourceEvidence: string, targetCity: string): boolean {
   const normalizedCity = targetCity.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   if (!normalizedCity) return false;
 
@@ -958,7 +958,20 @@ function hasExplicitCompanyCityEvidence(sourceEvidence: string, targetCity: stri
     `${normalizedCity} facility`,
   ];
 
-  return companyLocationPhrases.some((phrase) => normalizedEvidence.includes(` ${phrase} `));
+  if (companyLocationPhrases.some((phrase) => normalizedEvidence.includes(` ${phrase} `))) return true;
+
+  const evidenceTokens = normalizedEvidence.trim().split(/\\s+/);
+  const cityTokens = normalizedCity.split(' ');
+  for (let index = 0; index <= evidenceTokens.length - cityTokens.length - 2; index += 1) {
+    const cityMatches = cityTokens.every((token, offset) => evidenceTokens[index + offset] === token);
+    if (!cityMatches) continue;
+    const stateCode = evidenceTokens[index + cityTokens.length];
+    const postalCode = evidenceTokens[index + cityTokens.length + 1];
+    if (/^[a-z]{2}$/.test(stateCode ?? '') && /^\\d{5}(?:\\d{4})?$/.test(postalCode ?? '')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export async function runBuyerDiscovery(input: DiscoveryQueryInput) {

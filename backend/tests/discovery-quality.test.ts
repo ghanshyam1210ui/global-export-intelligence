@@ -74,6 +74,7 @@ import {
   buildSearchQueries,
   buildSerperLocation,
   extractCompanyMetadataFromUrl,
+  hasExplicitCompanyCityEvidence,
   resolveCountryCode,
   resolveOfficialWebsite,
   runBuyerDiscovery,
@@ -723,6 +724,14 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(failed.errorMessage).toContain('Serper API error: HTTP 503');
     expect(failed.buyers).toHaveLength(0);
   });
+  it('records a buyer city only when source text confirms the company location', () => {
+    expect(hasExplicitCompanyCityEvidence('Headquarters are based in Chicago, Illinois.', 'Chicago')).toBe(true);
+    expect(hasExplicitCompanyCityEvidence('Registered office in Chicago, IL 60601.', 'Chicago')).toBe(true);
+    expect(hasExplicitCompanyCityEvidence('123 North State Street Chicago IL 60601', 'Chicago')).toBe(true);
+    expect(hasExplicitCompanyCityEvidence('Imports cotton tote bags into Chicago, USA.', 'Chicago')).toBe(false);
+    expect(hasExplicitCompanyCityEvidence('Based in New York, importing into the United States.', 'Chicago')).toBe(false);
+  });
+
   it('requires source-backed import, product and destination evidence for an importer', () => {
     expect(hasExplicitImportActivityEvidence('Fischer Import GmbH imports cotton tote bags into Germany.', 'cotton tote bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('Fischer Import GmbH, based in Germany, wholesale supplier of cotton tote bags.', 'cotton tote bags', 'United States')).toBe(false);
