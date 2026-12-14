@@ -935,6 +935,45 @@ export function resolveOfficialWebsite(
   return domainMatchesCompany || siteNameMatchesCompany ? sourceUrl : null;
 }
 
+export function hasExplicitCompanyCityEvidence(sourceEvidence: string, targetCity: string): boolean {
+  const normalizedCity = targetCity.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!normalizedCity) return false;
+
+  const normalizedEvidence = ` ${sourceEvidence.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  const companyLocationPhrases = [
+    `headquartered in ${normalizedCity}`,
+    `headquarters in ${normalizedCity}`,
+    `based in ${normalizedCity}`,
+    `located in ${normalizedCity}`,
+    `registered in ${normalizedCity}`,
+    `incorporated in ${normalizedCity}`,
+    `main office in ${normalizedCity}`,
+    `office in ${normalizedCity}`,
+    `warehouse in ${normalizedCity}`,
+    `facility in ${normalizedCity}`,
+    `distribution center in ${normalizedCity}`,
+    `${normalizedCity} office`,
+    `${normalizedCity} headquarters`,
+    `${normalizedCity} warehouse`,
+    `${normalizedCity} facility`,
+  ];
+
+  if (companyLocationPhrases.some((phrase) => normalizedEvidence.includes(` ${phrase} `))) return true;
+
+  const evidenceTokens = normalizedEvidence.trim().split(' ');
+  const cityTokens = normalizedCity.split(' ');
+  for (let index = 0; index <= evidenceTokens.length - cityTokens.length - 2; index += 1) {
+    const cityMatches = cityTokens.every((token, offset) => evidenceTokens[index + offset] === token);
+    if (!cityMatches) continue;
+    const stateCode = evidenceTokens[index + cityTokens.length];
+    const postalCode = evidenceTokens[index + cityTokens.length + 1];
+    if (/^[a-z]{2}$/.test(stateCode ?? '') && /^[0-9]{5}$/.test(postalCode ?? '')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   if (!input.userId) throw new Error('Discovery requires an authenticated user workspace');
   const startedAt = Date.now();
@@ -1295,6 +1334,10 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       continue;
     }
 
+    const evidencedCompanyCity = input.targetCity && hasExplicitCompanyCityEvidence(sourceEvidence, input.targetCity)
+      ? input.targetCity.trim()
+      : null;
+
     const buyer = await prisma.buyer.create({
       data: {
         companyName,
@@ -1302,7 +1345,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
         website: officialWebsite,
         normalizedDomain: officialDomain,
         country: input.targetCountry.trim(),
-        city: input.targetCity?.trim() || null,
+        city: evidencedCompanyCity,
         businessCategory: input.productCategory?.trim() || null,
         industry: input.industry?.trim() || null,
         buyerType: decision.mappedBuyerType,
@@ -1328,6 +1371,11 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
             potentialProcurementEvidence: hasProcurementAndProductEvidence(sourceEvidence, input.productName, input.targetCountry),
             requestedCountry: input.targetCountry,
             requestedCity: input.targetCity ?? null,
+            cityMatchRationale: !input.targetCity
+              ? 'No city-specific filter was requested.'
+              : evidencedCompanyCity
+                ? `Retrieved source text explicitly identifies the company location in ${evidencedCompanyCity}.`
+                : `The requested city (${input.targetCity}) was used for search, but retrieved company-source evidence did not establish a company address or office there; company city was left unset.`,
             countryMatchRationale: findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)
               ? `Excluded because source identifies primary location in ${findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)}.`
               : 'No explicit conflicting primary-country evidence was found. The result passed a same-source-sentence product and target-country evidence check.',
