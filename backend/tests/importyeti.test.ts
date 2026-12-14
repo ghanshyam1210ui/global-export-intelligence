@@ -26,6 +26,15 @@ describe('ImportYeti licensed US importer adapter', () => {
             product_descriptions: ['Cotton reusable tote bags'],
           },
           {
+            key: 'Chicago Generic Bag Trading LLC',
+            doc_count: 5,
+            total_shipments: 12,
+            company_country_code: 'US',
+            company_link: '/company/chicago-generic-bag-trading',
+            company_address: [{ key: '5 North State Street Chicago IL United States', doc_count: 5 }],
+            product_descriptions: [],
+          },
+          {
             key: 'New York Bag Trading Inc',
             doc_count: 8,
             total_shipments: 35,
@@ -58,7 +67,7 @@ describe('ImportYeti licensed US importer adapter', () => {
 
     expect(result.queried).toBe(true);
     expect(result.requestCost).toBe(1);
-    expect(result.rawRows).toBe(2);
+    expect(result.rawRows).toBe(3);
     expect(result.candidates).toHaveLength(1);
     expect(result.candidates[0]).toMatchObject({
       companyName: 'Chicago Cotton Goods LLC',
@@ -67,6 +76,7 @@ describe('ImportYeti licensed US importer adapter', () => {
       matchingShipmentDocuments: 14,
     });
     expect(result.rejectedCity).toBe(1);
+    expect(result.rejectedNoShipmentEvidence).toBe(1);
   });
 
   it('does not call the provider when disabled or when the credential is missing', async () => {

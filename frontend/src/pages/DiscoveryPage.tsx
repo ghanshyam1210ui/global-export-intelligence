@@ -91,6 +91,23 @@ interface QueryDiagnostic {
 
 interface DiscoveryDiagnostics {
   provider: string;
+  licensedShipmentProvider: {
+    provider: string;
+    enabled: boolean;
+    requested: boolean;
+    queried: boolean;
+    rawRows: number;
+    accepted: number;
+    rejectedMissingIdentity: number;
+    rejectedNoShipmentEvidence: number;
+    rejectedCountry: number;
+    rejectedCity: number;
+    requestCost: number;
+    creditsRemaining: number | null;
+    totalCompanies: number;
+    errorCode: string | null;
+    error: string | null;
+  };
   queries: QueryDiagnostic[];
   rawHits: number;
   uniqueSearchUrls: number;
@@ -546,6 +563,19 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                   <div>AI failures: <strong>{result.diagnostics.classificationFailures}</strong></div>
                   <div>DB duplicates: <strong>{result.diagnostics.databaseDuplicates}</strong></div>
                 </div>
+                <div className="mt-3 rounded-md border border-slate-200 bg-white p-3">
+                  <p className="font-semibold text-slate-700">Licensed shipment data provider</p>
+                  <p className="mt-1 text-slate-600">
+                    {result.diagnostics.licensedShipmentProvider.requested
+                      ? result.diagnostics.licensedShipmentProvider.enabled
+                        ? `Configured and enabled${result.diagnostics.licensedShipmentProvider.queried ? ` · queried · ${result.diagnostics.licensedShipmentProvider.rawRows} raw rows · ${result.diagnostics.licensedShipmentProvider.accepted} accepted · ${result.diagnostics.licensedShipmentProvider.requestCost} credits used` : ' · no API call recorded'}`
+                        : 'Not enabled or not configured · no paid API request was made'
+                      : 'Not applicable to this buyer type or target country'}
+                  </p>
+                  {result.diagnostics.licensedShipmentProvider.error && <p className="mt-1 text-amber-800">{result.diagnostics.licensedShipmentProvider.error}</p>}
+                  {result.diagnostics.licensedShipmentProvider.enabled && result.diagnostics.licensedShipmentProvider.queried && result.diagnostics.licensedShipmentProvider.creditsRemaining !== null && <p className="mt-1 text-slate-500">Provider credits remaining: {result.diagnostics.licensedShipmentProvider.creditsRemaining}</p>}
+                  <p className="mt-1 text-[11px] text-slate-500">Shipment evidence is source-attributed; company verification, website and contact details remain pending unless separately established.</p>
+                </div>
                 <div className="mt-3 overflow-x-auto">
                   <table className="w-full min-w-[900px] text-left">
                     <thead className="border-b border-slate-200 text-slate-500"><tr><th className="py-2 pr-2">Query</th><th className="py-2 pr-2">Hits</th><th className="py-2 pr-2">Domains</th><th className="py-2 pr-2">Fetch OK / failed</th><th className="py-2 pr-2">Importer evidence</th><th className="py-2 pr-2">Country mismatch</th><th className="py-2 pr-2">AI failures</th><th className="py-2 pr-2">Duplicates</th><th className="py-2 pr-2">Prospects / RFQs</th></tr></thead>
@@ -622,7 +652,9 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                           <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
                             {classification.entityType}
                           </span>
-                          {classification.confidenceScore > 0 && (
+                          {classification.confidenceScore === null ? (
+                  <span className="text-[11px] text-slate-500">Shipment evidence · no AI confidence score</span>
+                ) : classification.confidenceScore > 0 && (
                             <span className="text-[11px] text-slate-500">
                               Confidence: {classification.confidenceScore}/100
                             </span>

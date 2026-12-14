@@ -68,6 +68,7 @@ Copy variable names from `.env.example`. Common groups:
 - Queue: `REDIS_URL` or `REDIS_HOST`/`REDIS_PORT`.
 - AI: `GEMINI_API_KEY`, `GEMINI_MODEL`.
 - Search: `SERPER_API_KEY`; `SERPAPI_KEY` is an optional adapter and is not assumed configured.
+- Licensed U.S. shipment data (optional, paid credits): `IMPORTYETI_API_KEY` and `IMPORTYETI_ENABLED=false` by default. Enable only after confirming account permissions, terms and remaining credits in the provider dashboard.
 - Gmail OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `TOKEN_ENCRYPTION_KEY`.
 - Reports: `REPORTS_DIR`; Supabase Storage variables are optional when persistent Railway volume storage is available.
 
@@ -122,7 +123,7 @@ Source excerpts are bounded and stored with their URL, provider and capture time
 
 ## External data-provider limitation
 
-No authorized shipment-data provider account, API credential or licensed data feed is currently confirmed in the deployment context. The repository does not contain an established ImportYeti integration. Do not invent endpoints or scrape gated/paywalled pages. A provider adapter should only be implemented after its official API documentation, account entitlement, allowed use, fields and pricing/credit behavior are verified. Keep any paid adapter disabled until securely configured.
+A documented ImportYeti API adapter is included for U.S. import-company discovery using the official PowerQuery endpoint `GET https://data.importyeti.com/v1.0/powerquery/us-import/companies`. It sends `IYApiKey` in the request header, requests one page of at most 10 companies, applies product-description and country filters, and requires an address matching the selected city when a city is supplied. The documented endpoint costs data credits (the adapter reports the provider's `requestCost` and remaining credits). The adapter is **disabled by default** and performs no request unless `IMPORTYETI_ENABLED=true` and `IMPORTYETI_API_KEY` is configured in the secure Railway variable manager. No account, key, entitlements or available credit balance have been confirmed for this deployment. A returned ImportYeti profile URL is stored as the evidence URL, never as the company's official website. Company website candidates from the provider are unverified metadata only; no email or phone is inferred. Do not scrape gated pages or bypass provider restrictions.
 
 ## Email and automation safety
 

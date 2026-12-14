@@ -20,6 +20,7 @@
 ## Discovery support
 
 - Review `DiscoverySearch.diagnostics` to see query-level raw hits, domains, fetch status, parse success, exclusion reasons, candidate types, importer proof, country mismatches, AI failures, duplicate counts, potential prospects and RFQs.
+- The optional ImportYeti adapter is disabled by default. When enabled for a U.S. IMPORTER search it makes one bounded request (maximum 10 rows), reports credit usage and remaining credits, and stores the ImportYeti company profile as evidence only. Do not treat provider website candidates as official websites until independently verified.
 - A verified importer requires retrieved source text connecting import activity, product and target destination.
 - Prospects require independent product/procurement and target-market evidence. They remain potential until separately verified.
 - RFQs remain separate, public and unverified.
