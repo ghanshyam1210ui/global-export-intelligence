@@ -72,7 +72,7 @@ Copy variable names from `.env.example`. Common groups:
 - Gmail OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `TOKEN_ENCRYPTION_KEY`.
 - Reports: `REPORTS_DIR`; Supabase Storage variables are optional when persistent Railway volume storage is available.
 
-The repository default is `gemini-3.5-flash-lite`, which Google's current Gemini API model guide lists as a stable, cost-effective model for high-throughput execution. Google's Gemini API team also communicated that, effective December 1, 2026, requests targeting `gemini-2.5-flash` are routed to newer Flash models. For new workloads, use `gemini-3.5-flash-lite`; test actual API generation with the production project before changing any existing live configuration. Production's configured model is not changed by repository documentation updates.
+The repository default is `gemini-3.5-flash-lite`, which Google's Gemini API model guide lists as a stable, cost-effective model for high-throughput execution. Model availability and lifecycle schedules can change, and documentation alone does not establish that a particular Google project or API key can invoke a model. Before changing a production setting, review Google's [model catalog](https://ai.google.dev/gemini-api/docs/models) and [deprecation schedule](https://ai.google.dev/gemini-api/docs/deprecations), then verify generation from the intended Google project using a non-sensitive test prompt. This repository default does not prove production entitlement, and repository documentation changes do not alter the production `GEMINI_MODEL` setting.
 
 Secrets must be set in the relevant provider dashboard or secure secret manager. Never commit `.env`, print secret values, or paste credentials into issues or chat.
 
