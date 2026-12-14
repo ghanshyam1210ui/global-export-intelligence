@@ -279,14 +279,89 @@ export function mapEntityToBuyerType(
 
 const IMPORT_ACTIVITY_EVIDENCE = /\b(?:importer|importers|import|imports|imported|importing|importation)\b/i;
 
+const PRIMARY_LOCATION_COUNTRIES: Record<string, { label: string; aliases: string[] }> = {
+  'united states': { label: 'United States', aliases: ['United States', 'USA', 'U.S.A.', 'U.S.'] },
+  germany: { label: 'Germany', aliases: ['Germany', 'Deutschland'] },
+  'united kingdom': { label: 'United Kingdom', aliases: ['United Kingdom', 'Great Britain', 'UK', 'U.K.'] },
+  canada: { label: 'Canada', aliases: ['Canada'] },
+  mexico: { label: 'Mexico', aliases: ['Mexico'] },
+  france: { label: 'France', aliases: ['France'] },
+  italy: { label: 'Italy', aliases: ['Italy'] },
+  spain: { label: 'Spain', aliases: ['Spain'] },
+  netherlands: { label: 'Netherlands', aliases: ['Netherlands', 'The Netherlands'] },
+  australia: { label: 'Australia', aliases: ['Australia'] },
+  japan: { label: 'Japan', aliases: ['Japan'] },
+  china: { label: 'China', aliases: ['China', "People's Republic of China"] },
+  india: { label: 'India', aliases: ['India'] },
+  singapore: { label: 'Singapore', aliases: ['Singapore'] },
+  'united arab emirates': { label: 'United Arab Emirates', aliases: ['United Arab Emirates', 'UAE'] },
+  brazil: { label: 'Brazil', aliases: ['Brazil'] },
+  vietnam: { label: 'Vietnam', aliases: ['Vietnam'] },
+  'south korea': { label: 'South Korea', aliases: ['South Korea', 'Republic of Korea'] },
+};
+
+function canonicalizeCountry(value: string): string {
+  return value.toLowerCase().replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\const IMPORT_ACTIVITY_EVIDENCE = /\b(?:importer|importers|import|imports|imported|importing|importation)\b/i;
+
+export function evaluateBuyerQualification(');
+}
+
+/**
+ * Only treat a country as a mismatch when source text explicitly ties it to
+ * the company's primary location. A passing mention of a country, customer,
+ * supplier or shipment origin is not enough to reject a target-market buyer.
+ */
+export function findPrimaryCountryMismatch(sourceEvidence: string, targetCountry: string): string | null {
+  const evidence = sourceEvidence.toLowerCase();
+  const target = canonicalizeCountry(targetCountry);
+  const targetEntry = Object.entries(PRIMARY_LOCATION_COUNTRIES).find(([key, value]) =>
+    [key, ...value.aliases].some((alias) => canonicalizeCountry(alias) === target),
+  );
+  const targetKey = targetEntry?.[0] ?? target;
+
+  const locationCues = '(?:headquartered|headquarters|based|located|registered|incorporated|main office|principal office|office address|company address|registered address|operates from)';
+  for (const [key, country] of Object.entries(PRIMARY_LOCATION_COUNTRIES)) {
+    if (key === targetKey) continue;
+    const aliases = country.aliases.map(escapeRegex).join('|');
+    const countryPattern = '(?:' + aliases + ')';
+    const patterns = [
+      new RegExp('\\b' + locationCues + '\\b.{0,45}\\b(?:in|at|within|from)?\\s*(?:the\\s+)?' + countryPattern + '\\b', 'i'),
+      new RegExp('\\b' + countryPattern + '\\s*[-–—]\\s*based\\b', 'i'),
+      new RegExp('\\b' + countryPattern + '\\s+based\\b', 'i'),
+    ];
+    if (patterns.some((pattern) => pattern.test(evidence))) return country.label;
+  }
+  return null;
+}
+
+export function hasExplicitImportActivityEvidence(sourceEvidence: string): boolean {
+  return IMPORT_ACTIVITY_EVIDENCE.test(sourceEvidence);
+}
+
 export function evaluateBuyerQualification(
   candidate: ClassifiedCandidate,
   minConfidenceScore: number = env.DISCOVERY_MIN_CONFIDENCE_SCORE,
   requestedBuyerType: BuyerType = 'IMPORTER',
   productName?: string,
   sourceEvidence = '',
+  targetCountry?: string,
+  sourceEvidenceType?: string,
 ): QualificationDecision {
   const mappedBuyerType = mapEntityToBuyerType(candidate.entityType, requestedBuyerType);
+  const primaryCountryMismatch = targetCountry ? findPrimaryCountryMismatch(sourceEvidence, targetCountry) : null;
+
+  if (primaryCountryMismatch) {
+    return {
+      qualified: false,
+      statusCategory: 'EXCLUDED',
+      exclusionReason: `Excluded: Retrieved source text places the company's primary location in ${primaryCountryMismatch}, outside the target market ${targetCountry}.`,
+      mappedBuyerType,
+    };
+  }
 
   if (isBagProduct(productName ?? '') && isKnownSupplierHost(candidate.sourceUrl)) {
     return {
@@ -361,7 +436,8 @@ export function evaluateBuyerQualification(
   if (requestedBuyerType === 'IMPORTER') {
     // Qualification is based on retrieved source text only. The model's
     // summary is useful for review, but must not manufacture import evidence.
-    if (!IMPORT_ACTIVITY_EVIDENCE.test(sourceEvidence)) {
+    const shipmentRecordIsDirectEvidence = sourceEvidenceType === 'IMPORTYETI_US_IMPORT_SHIPMENT_RECORD';
+    if (!shipmentRecordIsDirectEvidence && !hasExplicitImportActivityEvidence(sourceEvidence)) {
       return {
         qualified: false,
         statusCategory: 'EXCLUDED',
@@ -371,7 +447,10 @@ export function evaluateBuyerQualification(
     }
   }
 
-  if (candidate.confidenceScore < minConfidenceScore) {
+  // A matched, licensed bill-of-lading record is source evidence in its own
+  // right; it does not need an arbitrary Gemini confidence score threshold.
+  const shipmentRecordIsDirectEvidence = sourceEvidenceType === 'IMPORTYETI_US_IMPORT_SHIPMENT_RECORD';
+  if (candidate.confidenceScore < minConfidenceScore && !shipmentRecordIsDirectEvidence) {
     return {
       qualified: false,
       statusCategory: 'EXCLUDED',
