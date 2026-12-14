@@ -19,6 +19,13 @@ import marketRoutes from './routes/market.routes.js';
 import reportsRoutes from './routes/reports.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 
+export function areDependenciesHealthy(
+  database: { ok: boolean },
+  redis: { ok: boolean },
+): boolean {
+  return database.ok && redis.ok;
+}
+
 export function createApp() {
   const app = express();
 
@@ -72,14 +79,15 @@ export function createApp() {
 
   app.get('/api/health', async (_req, res) => {
     const [database, redis] = await Promise.all([checkDatabaseConnection(), checkRedisConnection()]);
-    const healthy = database.ok;
+    const healthy = areDependenciesHealthy(database, redis);
     res.status(healthy ? 200 : 503).json({
       success: healthy,
       service: 'global-export-intelligence-backend',
       timestamp: new Date().toISOString(),
+      // This endpoint is public; report dependency state without exposing internal error details.
       dependencies: {
-        database,
-        redis,
+        database: { ok: database.ok },
+        redis: { ok: redis.ok },
       },
     });
   });
