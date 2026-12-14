@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getScoreBand } from '../src/services/ai.service.js';
 import { scheduleToCron } from '../src/services/automation.service.js';
-import { interpolateTemplate, sanitizeEmailHtml } from '../src/services/gmail.service.js';
+import { getEmailRateLimitReason, interpolateTemplate, sanitizeEmailHtml } from '../src/services/gmail.service.js';
 import { assertPublicHttpUrl } from '../src/utils/safe-fetch.js';
 
 describe('AI Scoring, Automation Scheduling & Email Interpolation', () => {
@@ -18,6 +18,13 @@ describe('AI Scoring, Automation Scheduling & Email Interpolation', () => {
     expect(scheduleToCron('WEEKLY')).toBe('0 6 * * 1');
     expect(scheduleToCron('MONTHLY')).toBe('0 6 1 * *');
     expect(scheduleToCron('MANUAL')).toBeNull();
+  });
+
+  it('enforces configured hourly and rolling 24-hour email limits without sending mail', () => {
+    expect(getEmailRateLimitReason(0, 0)).toBeNull();
+    expect(getEmailRateLimitReason(15, 0)).toBe('HOURLY');
+    expect(getEmailRateLimitReason(14, 50)).toBe('DAILY');
+    expect(getEmailRateLimitReason(15, 50)).toBe('HOURLY');
   });
 
   it('interpolates email template variables safely', () => {

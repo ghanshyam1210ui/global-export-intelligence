@@ -165,6 +165,12 @@ export function sanitizeEmailHtml(template: string, variables: Record<string, st
   return $('body').html() ?? '';
 }
 
+export function getEmailRateLimitReason(hourlySentCount: number, dailySentCount: number): 'HOURLY' | 'DAILY' | null {
+  if (hourlySentCount >= env.EMAIL_RATE_LIMIT_PER_HOUR) return 'HOURLY';
+  if (dailySentCount >= env.EMAIL_DAILY_LIMIT) return 'DAILY';
+  return null;
+}
+
 export async function sendApprovedCampaign(campaignId: string, userId: string) {
   const campaign = await prisma.emailCampaign.findFirst({
     where: { id: campaignId, userId },
@@ -217,21 +223,27 @@ export async function sendApprovedCampaign(campaignId: string, userId: string) {
   const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
   const sender = await prisma.user.findUnique({ where: { id: userId } });
 
-  // Rate-limit check for last hour
-  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-  const recentSentCount = await prisma.emailLog.count({
-    where: {
-      status: 'SENT_CONFIRMED',
-      sentAt: { gte: oneHourAgo },
-      userId,
-    },
-  });
-
-  if (recentSentCount >= env.EMAIL_RATE_LIMIT_PER_HOUR) {
+  // Enforce both hourly and rolling 24-hour per-user limits before claiming the campaign.
+  const now = Date.now();
+  const oneHourAgo = new Date(now - 60 * 60 * 1000);
+  const oneDayAgo = new Date(now - 24 * 60 * 60 * 1000);
+  const [recentSentCount, recentDailySentCount] = await Promise.all([
+    prisma.emailLog.count({ where: { status: 'SENT_CONFIRMED', sentAt: { gte: oneHourAgo }, userId } }),
+    prisma.emailLog.count({ where: { status: 'SENT_CONFIRMED', sentAt: { gte: oneDayAgo }, userId } }),
+  ]);
+  const rateLimitReason = getEmailRateLimitReason(recentSentCount, recentDailySentCount);
+  if (rateLimitReason === 'HOURLY') {
     throw new AppError(
       `Hourly email rate limit (${env.EMAIL_RATE_LIMIT_PER_HOUR}/hr) reached. Try again later.`,
       429,
       'EMAIL_RATE_LIMIT',
+    );
+  }
+  if (rateLimitReason === 'DAILY') {
+    throw new AppError(
+      `Daily email limit (${env.EMAIL_DAILY_LIMIT}/day) reached. Try again after the rolling 24-hour window resets.`,
+      429,
+      'EMAIL_DAILY_LIMIT',
     );
   }
 
@@ -248,7 +260,9 @@ export async function sendApprovedCampaign(campaignId: string, userId: string) {
 
   for (const log of campaign.logs) {
     if (log.status === 'SENT_CONFIRMED') continue;
-    if (recentSentCount + sentCount >= env.EMAIL_RATE_LIMIT_PER_HOUR) {
+    const hourlyLimitReached = recentSentCount + sentCount >= env.EMAIL_RATE_LIMIT_PER_HOUR;
+    const dailyLimitReached = recentDailySentCount + sentCount >= env.EMAIL_DAILY_LIMIT;
+    if (hourlyLimitReached || dailyLimitReached) {
       rateLimited = true;
       break;
     }
