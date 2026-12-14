@@ -66,6 +66,47 @@ interface DirectoryBuyerLead {
   sourceUrl: string;
 }
 
+interface QueryDiagnostic {
+  query: string;
+  provider: string;
+  rawHits: number;
+  uniqueDomains: number;
+  fetchAttempts: number;
+  fetchSuccesses: number;
+  fetchFailures: number;
+  parseSuccesses: number;
+  fetchStatuses: Record<string, number>;
+  exclusionReasons: Record<string, number>;
+  candidateTypes: Record<string, number>;
+  importerEvidenceHits: number;
+  countryMismatches: number;
+  aiFailures: number;
+  duplicateUrls: number;
+  duplicateDomains: number;
+  qualifiedImportersOrBuyers: number;
+  potentialBuyingProspects: number;
+  rfqOpportunities: number;
+  databaseDuplicates: number;
+}
+
+interface DiscoveryDiagnostics {
+  provider: string;
+  queries: QueryDiagnostic[];
+  rawHits: number;
+  uniqueSearchUrls: number;
+  uniqueCompanyDomains: number;
+  fetchedPages: number;
+  fetchSuccesses: number;
+  fetchFailures: number;
+  parseSuccesses: number;
+  importerEvidenceHits: number;
+  countryMismatches: number;
+  classificationFailures: number;
+  duplicateSearchUrls: number;
+  duplicateDomains: number;
+  databaseDuplicates: number;
+  final: { qualified: number; potential: number; rfqs: number; excluded: number };
+}
 interface DiscoveryResult {
   providerUsed: string;
   duplicatesCount: number;
@@ -76,6 +117,7 @@ interface DiscoveryResult {
   excludedCandidates?: ExcludedCandidate[];
   directoryBuyerLeads?: DirectoryBuyerLead[];
   classificationFailures?: ClassificationFailure[];
+  diagnostics?: DiscoveryDiagnostics;
   counts?: {
     rawSearchResults: number;
     qualifiedNewBuyers: number;
@@ -453,7 +495,9 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Sparkles className="h-4 w-4 text-blue-600" />
-                Discovered {result.buyers.length} new buyers via <span className="font-mono">{result.providerUsed}</span>
+                {buyerType === 'IMPORTER' && qualifiedItems.length === 0
+                  ? `No verified importers found via ${result.providerUsed}${potentialItems.length > 0 ? ` • ${potentialItems.length} potential prospects need review` : ''}`
+                  : `Discovered ${result.buyers.length} new buyers via ${result.providerUsed}`}
               </div>
               <div className="flex flex-wrap gap-2 text-xs">
                 <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
@@ -481,6 +525,49 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
 
             {result.errorMessage && (
               <div className="rounded bg-amber-50 p-2 text-xs text-amber-800">{result.errorMessage}</div>
+            )}
+
+            {buyerType === 'IMPORTER' && qualifiedItems.length === 0 && potentialItems.length === 0 && directoryLeadItems.length === 0 && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                No source-backed importers, evidence-backed buying prospects, or matching public RFQs were established from the retrieved public sources. This does not establish that no suitable companies exist; it means this run did not find enough verifiable evidence. Try a broader product description or review the excluded sources.
+              </div>
+            )}
+
+            {isAdmin && result.diagnostics && (
+              <details className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                <summary className="cursor-pointer font-semibold text-slate-800">Search diagnostics (administrator)</summary>
+                <div className="mt-3 grid grid-cols-2 gap-2 text-slate-600 sm:grid-cols-4">
+                  <div>Raw hits: <strong>{result.diagnostics.rawHits}</strong></div>
+                  <div>Unique URLs: <strong>{result.diagnostics.uniqueSearchUrls}</strong></div>
+                  <div>Fetched pages: <strong>{result.diagnostics.fetchedPages}</strong></div>
+                  <div>Parsed pages: <strong>{result.diagnostics.parseSuccesses}</strong></div>
+                  <div>Import evidence: <strong>{result.diagnostics.importerEvidenceHits}</strong></div>
+                  <div>Country mismatches: <strong>{result.diagnostics.countryMismatches}</strong></div>
+                  <div>AI failures: <strong>{result.diagnostics.classificationFailures}</strong></div>
+                  <div>DB duplicates: <strong>{result.diagnostics.databaseDuplicates}</strong></div>
+                </div>
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full min-w-[900px] text-left">
+                    <thead className="border-b border-slate-200 text-slate-500"><tr><th className="py-2 pr-2">Query</th><th className="py-2 pr-2">Hits</th><th className="py-2 pr-2">Domains</th><th className="py-2 pr-2">Fetch OK / failed</th><th className="py-2 pr-2">Importer evidence</th><th className="py-2 pr-2">Country mismatch</th><th className="py-2 pr-2">AI failures</th><th className="py-2 pr-2">Duplicates</th><th className="py-2 pr-2">Prospects / RFQs</th></tr></thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {result.diagnostics.queries.map((query, index) => (
+                        <tr key={`${index}-${query.query}`}>
+                          <td className="max-w-[260px] py-2 pr-2">{query.query}</td>
+                          <td className="py-2 pr-2">{query.rawHits}</td>
+                          <td className="py-2 pr-2">{query.uniqueDomains}</td>
+                          <td className="py-2 pr-2">{query.fetchSuccesses} / {query.fetchFailures}</td>
+                          <td className="py-2 pr-2">{query.importerEvidenceHits}</td>
+                          <td className="py-2 pr-2">{query.countryMismatches}</td>
+                          <td className="py-2 pr-2">{query.aiFailures}</td>
+                          <td className="py-2 pr-2">{query.duplicateUrls + query.duplicateDomains + query.databaseDuplicates}</td>
+                          <td className="py-2 pr-2">{query.potentialBuyingProspects} / {query.rfqOpportunities}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2 text-[11px] text-slate-500">Fetch status and exclusion reason details are retained in the stored search diagnostics. No provider keys or secret values are recorded.</p>
+              </details>
             )}
 
             {directoryLeadItems.length > 0 && (

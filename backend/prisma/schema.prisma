@@ -242,6 +242,7 @@ model DiscoverySearch {
   resultsCount    Int        @default(0)
   duplicatesCount Int        @default(0)
   errorMessage    String?
+  diagnostics     Json?
   durationMs      Int?
   createdAt       DateTime   @default(now())
 

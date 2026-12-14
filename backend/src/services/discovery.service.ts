@@ -1329,7 +1329,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
             requestedCity: input.targetCity ?? null,
             countryMatchRationale: findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)
               ? `Excluded because source identifies primary location in ${findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)}.`
-              : 'No explicit conflicting primary-country evidence was found; target location is supported by source context or the search location.',
+              : 'No explicit conflicting primary-country evidence was found. Target-market location is confirmed only where the retrieved excerpt separately contains the requested country or city.',
           },
           classification: {
             entityType: classifiedCandidate.entityType,
@@ -1377,6 +1377,24 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     const matched = candidatesToClassify.find((entry) => entry.item.url === failure.sourceUrl);
     if (matched) queryDiagnostics[matched.item.queryIndex ?? 0].aiFailures++;
   }
+  const discoveryDiagnostics = {
+    provider: providerUsed,
+    queries: queryDiagnostics,
+    rawHits: queryDiagnostics.reduce((sum, item) => sum + item.rawHits, 0),
+    uniqueSearchUrls: searchResults.length,
+    uniqueCompanyDomains: new Set(finalSearchResults.map((item) => extractDomain(item.url)).filter(Boolean)).size,
+    fetchedPages: queryDiagnostics.reduce((sum, item) => sum + item.fetchAttempts, 0),
+    fetchSuccesses: queryDiagnostics.reduce((sum, item) => sum + item.fetchSuccesses, 0),
+    fetchFailures: queryDiagnostics.reduce((sum, item) => sum + item.fetchFailures, 0),
+    parseSuccesses: queryDiagnostics.reduce((sum, item) => sum + item.parseSuccesses, 0),
+    importerEvidenceHits: queryDiagnostics.reduce((sum, item) => sum + item.importerEvidenceHits, 0),
+    countryMismatches: queryDiagnostics.reduce((sum, item) => sum + item.countryMismatches, 0),
+    classificationFailures: classificationFailures.length,
+    duplicateSearchUrls: queryDiagnostics.reduce((sum, item) => sum + item.duplicateUrls, 0),
+    duplicateDomains: queryDiagnostics.reduce((sum, item) => sum + item.duplicateDomains, 0),
+    databaseDuplicates: queryDiagnostics.reduce((sum, item) => sum + item.databaseDuplicates, 0),
+    final: { qualified: qualifiedBuyers.length, potential: potentialBuyers.length, rfqs: directoryBuyerLeads.length, excluded: excludedCandidates.length },
+  };
   const finalStatus =
     (errorMessage && savedBuyers.length === 0) ||
     (candidatesToClassify.length > 0 && classificationFailures.length === candidatesToClassify.length && savedBuyers.length === 0)
@@ -1397,6 +1415,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       status: finalStatus,
       resultsCount: savedBuyers.length,
       duplicatesCount,
+      diagnostics: discoveryDiagnostics,
       errorMessage:
         errorMessage ??
         (classificationFailures.length > 0 && savedBuyers.length === 0
@@ -1425,24 +1444,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     });
   }
 
-  const discoveryDiagnostics = {
-    provider: providerUsed,
-    queries: queryDiagnostics,
-    rawHits: queryDiagnostics.reduce((sum, item) => sum + item.rawHits, 0),
-    uniqueSearchUrls: searchResults.length,
-    uniqueCompanyDomains: new Set(finalSearchResults.map((item) => extractDomain(item.url)).filter(Boolean)).size,
-    fetchedPages: queryDiagnostics.reduce((sum, item) => sum + item.fetchAttempts, 0),
-    fetchSuccesses: queryDiagnostics.reduce((sum, item) => sum + item.fetchSuccesses, 0),
-    fetchFailures: queryDiagnostics.reduce((sum, item) => sum + item.fetchFailures, 0),
-    parseSuccesses: queryDiagnostics.reduce((sum, item) => sum + item.parseSuccesses, 0),
-    importerEvidenceHits: queryDiagnostics.reduce((sum, item) => sum + item.importerEvidenceHits, 0),
-    countryMismatches: queryDiagnostics.reduce((sum, item) => sum + item.countryMismatches, 0),
-    classificationFailures: classificationFailures.length,
-    duplicateSearchUrls: queryDiagnostics.reduce((sum, item) => sum + item.duplicateUrls, 0),
-    duplicateDomains: queryDiagnostics.reduce((sum, item) => sum + item.duplicateDomains, 0),
-    databaseDuplicates: queryDiagnostics.reduce((sum, item) => sum + item.databaseDuplicates, 0),
-    final: { qualified: qualifiedBuyers.length, potential: potentialBuyers.length, rfqs: directoryBuyerLeads.length, excluded: excludedCandidates.length },
-  };
+
   logger.info(
     {
       provider: providerUsed,

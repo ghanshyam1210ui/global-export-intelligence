@@ -1,0 +1,157 @@
+# Global Export Intelligence (GEI)
+
+AI-assisted international buyer discovery and export-intelligence workspace for exporters. GEI helps users research candidate buyers, keep evidence and verification state, manage private CRM relationships, and prepare export-market analysis.
+
+> **Data-quality rule:** search results are candidates, not proof. A company is only labelled an importer when retrieved source evidence supports import activity for the queried product and destination. Retail catalogues and generic wholesaler listings are not import evidence.
+
+## Current architecture
+
+```mermaid
+flowchart LR
+  Browser[React 19 / Vite frontend] --> Worker[Cloudflare Worker]
+  Worker -->|Static assets| Assets[frontend/dist]
+  Worker -->|/api/* proxy| API[Railway Express API]
+  API --> DB[(PostgreSQL / Prisma)]
+  API --> Redis[(Redis / BullMQ)]
+  API --> Gemini[Google Gemini]
+  API --> Search[Serper / public web fallback]
+  API --> Gmail[Gmail OAuth API - approval gated]
+```
+
+### Main workspaces
+
+- `frontend/`: React 19, TypeScript, Vite, React Router, Tailwind, Vitest.
+- `backend/`: Express 5, Node 22, Prisma 6, PostgreSQL, Redis/BullMQ, Gemini, Serper, Gmail OAuth, exports.
+- `backend/prisma/schema.prisma` and `backend/prisma/migrations/`: database model and versioned migrations.
+- `frontend/worker.ts` and `wrangler.jsonc`: Cloudflare static asset handler and `/api` reverse proxy.
+- `.github/workflows/ci.yml`: unit, integration, schema, typecheck and build gates.
+
+## Buyer discovery data model
+
+Discovery keeps three distinct result classes:
+
+1. **Verified importer candidate:** source evidence shows actual import activity linked to the queried product and destination. The record remains `PENDING` verification until the separate verification workflow confirms it.
+2. **Potential buying prospect:** source evidence shows product-specific procurement or buying activity and target-market context, but no qualifying import proof. These records are marked for review and are not presented as verified importers.
+3. **Public RFQ opportunity:** a public purchase request found in a directory, shown separately and not inserted as a verified Buyer or private CRM relationship.
+
+Directory, supplier/manufacturer, marketplace, data-provider, generic-content and non-target-country results are excluded. The AI classifier may assist with entity identification, but AI-generated claims do not replace retrieved source text.
+
+### Hybrid ownership
+
+- Shared: global company-level Buyer records and shared market-intelligence reference records.
+- User-private: BuyerCRM follow-up state, favourites, tags, notes/activities where scoped, campaigns, reports and workspace state.
+- Public RFQs remain unverified opportunities; they are not promoted into the global Buyer table.
+
+## Local setup
+
+Requirements: Node.js 22, npm, PostgreSQL 16 and Redis.
+
+```bash
+npm ci
+cp .env.example .env
+# Set local-only credentials and gei_local_dev database values in .env
+docker compose up -d
+npm run prisma:generate
+npx prisma migrate deploy --schema backend/prisma/schema.prisma
+npm run dev
+```
+
+Never point local tests at production. The database URL should identify a dedicated local development database.
+
+## Configuration
+
+Copy variable names from `.env.example`. Common groups:
+
+- PostgreSQL: `DATABASE_URL`, `DIRECT_URL`.
+- Authentication: `JWT_SECRET`, `JWT_REFRESH_SECRET`, expiration settings and bcrypt rounds.
+- Queue: `REDIS_URL` or `REDIS_HOST`/`REDIS_PORT`.
+- AI: `GEMINI_API_KEY`, `GEMINI_MODEL`.
+- Search: `SERPER_API_KEY`; `SERPAPI_KEY` is an optional adapter and is not assumed configured.
+- Gmail OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `TOKEN_ENCRYPTION_KEY`.
+- Reports: `REPORTS_DIR`; Supabase Storage variables are optional when persistent Railway volume storage is available.
+
+The repository default is `gemini-3.5-flash-lite`, a generally available model listed by Google's model documentation for classification and extraction workloads. Gemini 2.5 Flash retired on 20 October 2026. Production's configured model is not changed by repository documentation updates; validate its value and availability in the provider dashboard before changing it.
+
+Secrets must be set in the relevant provider dashboard or secure secret manager. Never commit `.env`, print secret values, or paste credentials into issues or chat.
+
+## Validation
+
+```bash
+npm ci
+npm run prisma:generate
+npm --workspace=backend run prisma:validate
+npm run typecheck
+npm test
+```
+
+Integration tests require explicit opt-in and isolated PostgreSQL, Redis and report storage. The CI workflow provisions dedicated services and a `gei_test` database, runs only the versioned migrations and idempotent seed against that disposable CI database, then runs:
+
+```bash
+GEI_INTEGRATION_TESTS=1 npm --workspace=backend run test:integration
+npm run build
+```
+
+Do not set `GEI_INTEGRATION_TESTS=1` against a production database or Redis service. The test guard checks the database name and report-directory path.
+
+## Production deployment
+
+### Railway backend
+
+Railway builds `backend/Dockerfile` from the repository. The configured container command runs `prisma migrate deploy` before starting the API. Use Railway deployment history to confirm the exact source commit and inspect build/runtime logs, database and Redis status, and `/api/health`.
+
+Never run `prisma migrate reset`, `db push`, seed scripts, ad hoc deletes, or destructive SQL against production. Review every migration for additive/backward-compatible behavior and take a provider backup before a production release.
+
+### Cloudflare frontend and API proxy
+
+Build from the repository root, check the generated `frontend/dist`, and deploy using `wrangler.jsonc` only with the authorized account. Preserve existing Worker variables and secrets; use `npx wrangler deploy --keep-vars` when appropriate. Verify a frontend route and `/api/health` through the Worker.
+
+### Rollback
+
+1. Stop further rollout and identify the exact failed commit/deployment.
+2. Re-deploy the last known-good Railway deployment/image and/or Cloudflare Worker version from provider history.
+3. For an additive nullable-column migration, the prior application version should remain compatible. Do not drop the new column as part of rollback.
+4. Restore a database backup only when required and explicitly approved; never reset or wipe the live database.
+5. Record the failing SHA, logs, migration state, recovery action and post-rollback health checks.
+
+## Discovery diagnostics and evidence
+
+Each run returns structured per-query counts for provider/raw hits, unique domains, fetch status and parse success, exclusion categories, candidate entity types, importer evidence, country mismatches, AI failures, duplicates, prospect and RFQ output counts. Diagnostics are saved with the `DiscoverySearch` record and are exposed in the current result to administrators. They intentionally do not include provider keys or secret values.
+
+Source excerpts are bounded and stored with their URL, provider and capture timestamp in the buyer's evidence provenance. Do not use generated AI text as a source. If public sources do not establish import activity, say that no importer was verified; do not claim that no potential companies exist.
+
+## External data-provider limitation
+
+No authorized shipment-data provider account, API credential or licensed data feed is currently confirmed in the deployment context. The repository does not contain an established ImportYeti integration. Do not invent endpoints or scrape gated/paywalled pages. A provider adapter should only be implemented after its official API documentation, account entitlement, allowed use, fields and pricing/credit behavior are verified. Keep any paid adapter disabled until securely configured.
+
+## Email and automation safety
+
+QA must not send real email, start live campaigns, enable outbound automation or trigger scheduled work. Keep approval states, suppression/unsubscribe checks, rate limits and audit trails enabled. Gmail OAuth connection and token refresh should be validated without sending mail. BullMQ work is in scope; n8n is not.
+
+## Operational checks
+
+- `GET /api/health`: API and dependency health.
+- Railway: backend, Postgres and Redis replica/deployment state; recent failures and logs.
+- Cloudflare: Worker deployment version, retained vars, frontend route and `/api/health` proxy.
+- Reports: confirm `REPORTS_DIR` points to the persistent Railway volume and download authorization is user-scoped.
+- Market Intelligence: seeded `2025-Q4` figures are historical reference samples, not a live market feed.
+- Buyer ownership: shared company records are global; CRM, notes, reports and campaigns remain correctly scoped.
+
+## Security and data handling
+
+- Enforce RBAC in backend middleware and service ownership checks; frontend route guards are not sufficient.
+- Preserve existing data and old columns. Only use additive migrations without destructive changes.
+- Never emit tokens, passwords, API keys, OAuth secrets, or unnecessary personal data in logs or diagnostics.
+- Use HTTPS for production integrations and provider dashboards for secret rotation.
+
+## Troubleshooting
+
+- **No verified importers:** inspect per-query diagnostics and source excerpts; broaden legitimate search vocabulary or enable an authorized/licensed shipment source. Do not lower the evidence gate.
+- **Search provider failure:** verify `SERPER_API_KEY` presence in Railway's secure variable panel and provider quota/response errors, without exposing its value.
+- **Gemini classification failures:** check configured model availability and provider quota; the classifier has bounded retry behavior.
+- **Queue unavailable:** confirm Redis health and BullMQ worker startup in Railway logs.
+- **Report download/storage errors:** confirm persistent volume mount and `REPORTS_DIR` configuration/permissions.
+- **OAuth connection errors:** validate redirect URL and consent configuration in Google Cloud; never copy tokens into issue text.
+
+## Deferred scope
+
+Website redesign and n8n integration are explicitly out of scope. This runbook concerns the current application, existing BullMQ automation, and production stabilization.
