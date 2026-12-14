@@ -960,14 +960,14 @@ export function hasExplicitCompanyCityEvidence(sourceEvidence: string, targetCit
 
   if (companyLocationPhrases.some((phrase) => normalizedEvidence.includes(` ${phrase} `))) return true;
 
-  const evidenceTokens = normalizedEvidence.trim().split(/\\s+/);
+  const evidenceTokens = normalizedEvidence.trim().split(' ');
   const cityTokens = normalizedCity.split(' ');
   for (let index = 0; index <= evidenceTokens.length - cityTokens.length - 2; index += 1) {
     const cityMatches = cityTokens.every((token, offset) => evidenceTokens[index + offset] === token);
     if (!cityMatches) continue;
     const stateCode = evidenceTokens[index + cityTokens.length];
     const postalCode = evidenceTokens[index + cityTokens.length + 1];
-    if (/^[a-z]{2}$/.test(stateCode ?? '') && /^\\d{5}(?:\\d{4})?$/.test(postalCode ?? '')) {
+    if (/^[a-z]{2}$/.test(stateCode ?? '') && /^[0-9]{5}$/.test(postalCode ?? '')) {
       return true;
     }
   }
