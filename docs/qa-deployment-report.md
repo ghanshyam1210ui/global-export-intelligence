@@ -19,7 +19,7 @@
 | Railway backend | Deployment `a56afce1-4e01-41fa-9f45-7410e6017682`, source SHA matches main | Pass |
 | Railway Postgres / Redis | Both online, one replica each, no active warning/critical alert | Pass |
 | Railway runtime | Three migrations found; no pending migrations; API listening; BullMQ worker initialized | Pass |
-| Cloudflare production build check | Workers Builds check for main SHA SUCCESS; build `acbf82ac-b3fd-4ca4-a57c-b7fb7888718a` | Pass (provider check) |
+| Cloudflare production build check | Earlier build `acbf82ac-b3fd-4ca4-a57c-b7fb7888718a` reported success; latest recorded main check points to build `74ae18a9-f106-4165-abb4-670c13a7cda2` and reports failure. Private build log unavailable. | Conflicting / not accepted |
 | Public frontend + proxy | No successful external HTTP/browser response observed from this execution session | Not verified |
 | Authentication / RBAC end-to-end | No signed-in production browser test session available | Not verified |
 | Buyer Discovery production smoke | Not run; it can write search history and qualified Buyer/CRM records | Not run |
@@ -49,7 +49,8 @@
 - Worker: `global-export-intelligence`.
 - Production Worker URL: https://global-export-intelligence.ghanshyamsahu2457.workers.dev/
 - Discovery route: `/discovery`.
-- Build identifier: `acbf82ac-b3fd-4ca4-a57c-b7fb7888718a`.
+- Earlier successful build check: `acbf82ac-b3fd-4ca4-a57c-b7fb7888718a` (active production version not independently confirmed).
+- Latest recorded failed build check: `74ae18a9-f106-4165-abb4-670c13a7cda2`; the dashboard log was not accessible from the connected session.
 - Repository configuration: root `wrangler.jsonc`; Worker assets directory `frontend/dist/`; backend proxy origin `https://gei-backend-api-production.up.railway.app`.
 - Current Worker build check succeeded, but an external browser/HTTP smoke test of the site and proxied `/api/health` was not available in this execution environment.
 
@@ -85,4 +86,4 @@ Current root README, architecture reference, environment reference, operations r
 
 ## Release decision
 
-**Backend deployment, Cloudflare production build check, and CI are successful. GEI is not declared fully client-ready yet** because public frontend/proxy smoke testing, authenticated user workflows, backup/restore readiness and external provider authorization remain unverified or unavailable. This is a bounded acceptance gap, not evidence of a Railway outage.
+**Backend deployment and CI are successful. Cloudflare production build evidence is conflicting and GEI is not declared fully client-ready yet** because the latest recorded Cloudflare build failed, public frontend/proxy smoke testing, authenticated user workflows, backup/restore readiness and external provider authorization remain unverified or unavailable. This is a bounded acceptance gap, not evidence of a Railway outage.
