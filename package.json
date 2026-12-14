@@ -33,6 +33,7 @@
     },
     "exceljs": {
       "archiver": {
+        ".": "^8.0.0",
         "archiver-utils": "^5.0.2",
         "zip-stream": "^7.0.5"
       },
