@@ -12,6 +12,8 @@
     "dev:backend": "npm --workspace=backend run dev",
     "dev:frontend": "npm --workspace=frontend run dev",
     "build": "npm --workspace=backend run build && npm --workspace=frontend run build",
+    "build:worker": "npm --workspace=frontend run build",
+    "deploy:worker": "npx --yes wrangler@4.173.1 deploy --keep-vars --config wrangler.jsonc",
     "typecheck": "npm --workspace=backend run typecheck && npm --workspace=frontend run typecheck",
     "test": "npm --workspace=backend run test && npm --workspace=frontend run test",
     "prisma:generate": "npm --workspace=backend run prisma:generate",
