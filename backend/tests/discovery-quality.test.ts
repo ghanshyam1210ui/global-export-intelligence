@@ -642,7 +642,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(failed.buyers).toHaveLength(0);
   });
   it('requires source-backed import, product and destination evidence for an importer', () => {
-    expect(hasExplicitImportActivityEvidence('Fischer Import GmbH imports cotton tote bags into Germany.', 'cotton tote bags', 'United States', 'Chicago')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('Fischer Import GmbH imports cotton tote bags into Germany.', 'cotton tote bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('Fischer Import GmbH, based in Germany, wholesale supplier of cotton tote bags.', 'cotton tote bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('US Importers directory lists cotton tote bags and suppliers.', 'cotton tote bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago, USA.', 'cotton tote bags', 'United States')).toBe(true);
