@@ -936,25 +936,29 @@ export function resolveOfficialWebsite(
 }
 
 function hasExplicitCompanyCityEvidence(sourceEvidence: string, targetCity: string): boolean {
-  const city = targetCity.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\export async function runBuyerDiscovery(input: DiscoveryQueryInput) {');
-  if (!city) return false;
+  const normalizedCity = targetCity.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!normalizedCity) return false;
 
-  const locationContext = new RegExp(
-    `\\\\b(?:headquartered|headquarters|based|located|registered|incorporated|main office|office|warehouse|facility|distribution center)\\\\s+(?:in|at|near)\\\\s+${city}\\\\b`,
-    'i',
-  );
-  const reverseLocationContext = new RegExp(
-    `\\\\b${city}\\\\s+(?:office|headquarters|warehouse|facility|distribution center)\\\\b`,
-    'i',
-  );
-  const postalAddressContext = new RegExp(
-    `\\\\b${city}\\\\s*,\\\\s*[A-Z]{2}\\\\s+\\\\d{5}(?:-\\\\d{4})?\\\\b`,
-    'i',
-  );
+  const normalizedEvidence = ` ${sourceEvidence.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  const companyLocationPhrases = [
+    `headquartered in ${normalizedCity}`,
+    `headquarters in ${normalizedCity}`,
+    `based in ${normalizedCity}`,
+    `located in ${normalizedCity}`,
+    `registered in ${normalizedCity}`,
+    `incorporated in ${normalizedCity}`,
+    `main office in ${normalizedCity}`,
+    `office in ${normalizedCity}`,
+    `warehouse in ${normalizedCity}`,
+    `facility in ${normalizedCity}`,
+    `distribution center in ${normalizedCity}`,
+    `${normalizedCity} office`,
+    `${normalizedCity} headquarters`,
+    `${normalizedCity} warehouse`,
+    `${normalizedCity} facility`,
+  ];
 
-  return locationContext.test(sourceEvidence) ||
-    reverseLocationContext.test(sourceEvidence) ||
-    postalAddressContext.test(sourceEvidence);
+  return companyLocationPhrases.some((phrase) => normalizedEvidence.includes(` ${phrase} `));
 }
 
 export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
