@@ -305,7 +305,7 @@ function canonicalizeCountry(value: string): string {
 }
 
 function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\const IMPORT_ACTIVITY_EVIDENCE = /\b(?:importer|importers|import|imports|imported|importing|importation)\b/i;
+  return value.replace(/[|\\{}()[\]^$+?.]/g, '\\  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\const IMPORT_ACTIVITY_EVIDENCE = /\b(?:importer|importers|import|imports|imported|importing|importation)\b/i;');
 
 export function evaluateBuyerQualification(');
 }
