@@ -20,7 +20,7 @@ interface ClassifiedInfo {
   officialWebsite: string | null;
   entityType: string;
   buyerSuitability: string;
-  confidenceScore: number;
+  confidenceScore: number | null;
   evidence: string;
   publicInfo: string[];
   missingInfo: string[];

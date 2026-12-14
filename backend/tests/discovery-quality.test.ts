@@ -41,13 +41,15 @@ vi.mock('../src/config/env.js', () => ({
     GEMINI_MODEL: 'gemini-2.5-flash',
     SERPER_API_KEY: 'unit-test-placeholder',
     SERPAPI_KEY: '',
+    IMPORTYETI_API_KEY: '',
+    IMPORTYETI_ENABLED: false,
     DISCOVERY_MAX_RESULTS_PER_RUN: 25,
     DISCOVERY_REQUEST_TIMEOUT_MS: 10000,
     DISCOVERY_MIN_CONFIDENCE_SCORE: 60,
     DISCOVERY_MAX_HTML_BYTES: 524288,
     DISCOVERY_CLASSIFICATION_BATCH_SIZE: 8,
   },
-  integrationAvailability: { gemini: true, gmail: false, serper: true, serpapi: false, supabase: false },
+  integrationAvailability: { gemini: true, gmail: false, serper: true, serpapi: false, importyeti: false, supabase: false },
 }));
 
 vi.mock('../src/config/prisma.js', () => ({

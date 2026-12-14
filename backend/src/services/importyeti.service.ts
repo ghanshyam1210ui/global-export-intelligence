@@ -243,7 +243,7 @@ export async function searchImportYetiUsImporters(options: SearchOptions): Promi
     }
 
     const rawDescriptions = asStringList(row.product_descriptions ?? row.product_description);
-    if (rawDescriptions.length > 0 && !rawDescriptions.some((description) => matchesProductDescription(description, options.productName))) {
+    if (rawDescriptions.length === 0 || !rawDescriptions.some((description) => matchesProductDescription(description, options.productName))) {
       result.rejectedNoShipmentEvidence++;
       continue;
     }

@@ -78,7 +78,7 @@ export interface ClassifiedCandidate {
   officialWebsite: string | null;
   entityType: EntityClassification;
   buyerSuitability: BuyerSuitability;
-  confidenceScore: number;
+  confidenceScore: number | null;
   evidence: string;
   publicInfo: string[];
   missingInfo: string[];
@@ -384,6 +384,7 @@ export function evaluateBuyerQualification(
   sourceEvidence = '',
   targetCountry?: string,
   targetCity?: string,
+  sourceEvidenceType?: string,
 ): QualificationDecision {
   const mappedBuyerType = mapEntityToBuyerType(candidate.entityType, requestedBuyerType);
   const primaryCountryMismatch = targetCountry ? findPrimaryCountryMismatch(sourceEvidence, targetCountry) : null;
@@ -415,7 +416,8 @@ export function evaluateBuyerQualification(
     };
   }
 
-  if (candidate.entityType === 'DATA_PROVIDER' || isDataProviderHost(candidate.sourceUrl)) {
+  const licensedShipmentEvidence = sourceEvidenceType === 'IMPORTYETI_US_IMPORT_BOL_PRODUCT_MATCH';
+  if (!licensedShipmentEvidence && (candidate.entityType === 'DATA_PROVIDER' || isDataProviderHost(candidate.sourceUrl))) {
     return {
       qualified: false,
       statusCategory: 'EXCLUDED',
@@ -463,7 +465,7 @@ export function evaluateBuyerQualification(
     };
   }
 
-  const sourceBackedImporterEvidence = hasExplicitImportActivityEvidence(sourceEvidence, productName ?? '', targetCountry ?? '');
+  const sourceBackedImporterEvidence = licensedShipmentEvidence || hasExplicitImportActivityEvidence(sourceEvidence, productName ?? '', targetCountry ?? '');
   const supportedPotentialProspect =
     ['IMPORTER', 'DISTRIBUTOR', 'WHOLESALER', 'RETAILER'].includes(candidate.entityType) &&
     Boolean(productName) &&
@@ -478,7 +480,10 @@ export function evaluateBuyerQualification(
     };
   }
 
-  if (candidate.confidenceScore < minConfidenceScore) {
+  if (candidate.confidenceScore === null && !licensedShipmentEvidence) {
+    return { qualified: false, statusCategory: 'EXCLUDED', exclusionReason: 'Excluded: classifier confidence evidence is unavailable.', mappedBuyerType };
+  }
+  if (candidate.confidenceScore !== null && candidate.confidenceScore < minConfidenceScore) {
     return {
       qualified: false,
       statusCategory: 'EXCLUDED',
