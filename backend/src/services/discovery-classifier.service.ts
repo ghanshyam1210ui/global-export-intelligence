@@ -78,7 +78,7 @@ export interface ClassifiedCandidate {
   officialWebsite: string | null;
   entityType: EntityClassification;
   buyerSuitability: BuyerSuitability;
-  confidenceScore: number;
+  confidenceScore: number | null;
   evidence: string;
   publicInfo: string[];
   missingInfo: string[];
@@ -277,16 +277,126 @@ export function mapEntityToBuyerType(
   }
 }
 
-const IMPORT_ACTIVITY_EVIDENCE = /\b(?:importer|importers|import|imports|imported|importing|importation)\b/i;
+const IMPORT_ACTIVITY_EVIDENCE = /\b(?:imports|imported|importing|import\s+(?:into|to|from|of)|import\s+activity|import\s+shipments|import\s+records|importer\s+of|importers\s+of|customs\s+records|bill\s+of\s+lading)\b/i;
+const PROCUREMENT_ACTIVITY_EVIDENCE = /\b(?:buy|buys|buying|purchase|purchases|purchasing|procurement|sourcing|supplier onboarding|vendor registration|rfq|request for quote|category buyer|wholesale buyer|seeking suppliers|looking for suppliers|tender)\b/i;
 
+const PRIMARY_LOCATION_COUNTRIES: Record<string, { label: string; aliases: string[] }> = {
+  'united states': { label: 'United States', aliases: ['United States', 'USA', 'US', 'America', 'U.S.A.', 'U.S.'] },
+  germany: { label: 'Germany', aliases: ['Germany', 'Deutschland'] },
+  'united kingdom': { label: 'United Kingdom', aliases: ['United Kingdom', 'Great Britain', 'UK', 'U.K.'] },
+  canada: { label: 'Canada', aliases: ['Canada'] }, mexico: { label: 'Mexico', aliases: ['Mexico'] }, france: { label: 'France', aliases: ['France'] },
+  italy: { label: 'Italy', aliases: ['Italy'] }, spain: { label: 'Spain', aliases: ['Spain'] },
+  netherlands: { label: 'Netherlands', aliases: ['Netherlands', 'The Netherlands'] }, australia: { label: 'Australia', aliases: ['Australia'] },
+  japan: { label: 'Japan', aliases: ['Japan'] }, china: { label: 'China', aliases: ['China'] }, india: { label: 'India', aliases: ['India'] },
+  singapore: { label: 'Singapore', aliases: ['Singapore'] }, 'united arab emirates': { label: 'United Arab Emirates', aliases: ['United Arab Emirates', 'UAE'] },
+  brazil: { label: 'Brazil', aliases: ['Brazil'] }, vietnam: { label: 'Vietnam', aliases: ['Vietnam'] }, 'south korea': { label: 'South Korea', aliases: ['South Korea', 'Republic of Korea'] },
+};
+
+function canonicalizeEvidence(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function getTargetCountryAliases(targetCountry: string): string[] {
+  const target = canonicalizeEvidence(targetCountry);
+  const entry = Object.values(PRIMARY_LOCATION_COUNTRIES).find((country) => [country.label, ...country.aliases].some((alias) => canonicalizeEvidence(alias) === target));
+  return entry ? entry.aliases : [targetCountry];
+}
+
+/** Reject only explicit primary-location mismatches, not incidental country mentions. */
+export function findPrimaryCountryMismatch(sourceEvidence: string, targetCountry: string): string | null {
+  const evidence = ' ' + canonicalizeEvidence(sourceEvidence) + ' ';
+  const targetAliases = new Set(getTargetCountryAliases(targetCountry).map(canonicalizeEvidence));
+  const prefixes = ['headquartered in', 'headquarters in', 'based in', 'located in', 'registered in', 'incorporated in', 'main office in', 'principal office in', 'company address in', 'registered address in', 'operates from'];
+  for (const country of Object.values(PRIMARY_LOCATION_COUNTRIES)) {
+    if (country.aliases.some((alias) => targetAliases.has(canonicalizeEvidence(alias)))) continue;
+    for (const alias of country.aliases) {
+      const normalized = canonicalizeEvidence(alias);
+      if (!normalized) continue;
+      if (prefixes.some((prefix) => evidence.includes(' ' + prefix + ' ' + normalized + ' '))) return country.label;
+      if (evidence.includes(' ' + normalized + ' based ') || evidence.includes(' ' + normalized + ' headquartered ') || evidence.includes(' ' + normalized + ' registered ')) return country.label;
+    }
+  }
+  return null;
+}
+
+function containsTargetCountry(segment: string, targetCountry: string): boolean {
+  const normalized = ' ' + canonicalizeEvidence(segment) + ' ';
+  const aliases = getTargetCountryAliases(targetCountry);
+  return aliases.some((alias) => {
+    const country = canonicalizeEvidence(alias);
+    if (!country) return false;
+    // The short US token is ambiguous in ordinary English; only accept it as a location descriptor.
+    if (country === 'us' || country === 'u s') {
+      return /\b(?:in|into|to|within|across|serving|based in)\s+us\b|\bus[- ]based\b|\bus\s+(?:importer|buyer|wholesaler|distributor|retailer|company|market|customers)\b/i.test(segment);
+    }
+    return normalized.includes(' ' + country + ' ');
+  });
+}
+
+function getEvidenceSentences(sourceEvidence: string): string[] {
+  return sourceEvidence.split(/[\n.!?;]+/).map((sentence) => sentence.trim()).filter(Boolean);
+}
+
+function productMatchCount(sentence: string, productName: string): number {
+  const normalized = ' ' + canonicalizeEvidence(sentence) + ' ';
+  const productTerms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
+  const exactMatches = productTerms.filter((term) => normalized.includes(' ' + term + ' ')).length;
+  const isCottonBagProduct = /\b(?:cotton|canvas|tote|bag|bags|shopping bag|reusable bag|promotional bag)\b/i.test(productName);
+  if (!isCottonBagProduct) return exactMatches;
+
+  // Grouped, bounded synonyms allow common bag terminology while requiring
+  // evidence for at least two independent product attributes/categories.
+  const synonymGroups = [
+    ['cotton', 'canvas', 'organic cotton'],
+    ['tote', 'totes', 'shopping', 'reusable', 'promotional', 'carrier', 'eco-friendly', 'eco'],
+    ['bag', 'bags', 'sack', 'sacks', 'carryall', 'carryalls'],
+  ];
+  const matchedGroups = synonymGroups.filter((group) =>
+    group.some((term) => normalized.includes(' ' + canonicalizeEvidence(term) + ' ')),
+  ).length;
+  return Math.max(exactMatches, matchedGroups);
+}
+
+export function hasExplicitImportActivityEvidence(sourceEvidence: string, productName = '', targetCountry = ''): boolean {
+  const terms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
+  if (terms.length === 0) return false;
+  return getEvidenceSentences(sourceEvidence).some((sentence) =>
+    IMPORT_ACTIVITY_EVIDENCE.test(sentence) &&
+    productMatchCount(sentence, productName) >= Math.min(2, terms.length) &&
+    containsTargetCountry(sentence, targetCountry),
+  );
+}
+
+export function hasProcurementAndProductEvidence(sourceEvidence: string, productName: string, targetCountry: string): boolean {
+  const terms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
+  if (terms.length === 0) return false;
+  return getEvidenceSentences(sourceEvidence).some((sentence) =>
+    PROCUREMENT_ACTIVITY_EVIDENCE.test(sentence) &&
+    productMatchCount(sentence, productName) >= Math.min(2, terms.length) &&
+    containsTargetCountry(sentence, targetCountry),
+  );
+}
 export function evaluateBuyerQualification(
   candidate: ClassifiedCandidate,
   minConfidenceScore: number = env.DISCOVERY_MIN_CONFIDENCE_SCORE,
   requestedBuyerType: BuyerType = 'IMPORTER',
   productName?: string,
   sourceEvidence = '',
+  targetCountry?: string,
+  targetCity?: string,
+  sourceEvidenceType?: string,
 ): QualificationDecision {
   const mappedBuyerType = mapEntityToBuyerType(candidate.entityType, requestedBuyerType);
+  const primaryCountryMismatch = targetCountry ? findPrimaryCountryMismatch(sourceEvidence, targetCountry) : null;
+
+  if (primaryCountryMismatch) {
+    return {
+      qualified: false,
+      statusCategory: 'EXCLUDED',
+      exclusionReason: `Excluded: Retrieved source text places the company's primary location in ${primaryCountryMismatch}, outside the target market ${targetCountry}.`,
+      mappedBuyerType,
+    };
+  }
 
   if (isBagProduct(productName ?? '') && isKnownSupplierHost(candidate.sourceUrl)) {
     return {
@@ -306,7 +416,8 @@ export function evaluateBuyerQualification(
     };
   }
 
-  if (candidate.entityType === 'DATA_PROVIDER' || isDataProviderHost(candidate.sourceUrl)) {
+  const licensedShipmentEvidence = sourceEvidenceType === 'IMPORTYETI_US_IMPORT_BOL_PRODUCT_MATCH';
+  if (!licensedShipmentEvidence && (candidate.entityType === 'DATA_PROVIDER' || isDataProviderHost(candidate.sourceUrl))) {
     return {
       qualified: false,
       statusCategory: 'EXCLUDED',
@@ -354,24 +465,25 @@ export function evaluateBuyerQualification(
     };
   }
 
-  // An IMPORTER search is stricter than a general buyer search. A retail
-  // catalogue or product assortment is not evidence that a company imports.
-  // Use the source snippet/page text plus the classifier's evidence; do not
-  // infer import activity solely from being a retailer, wholesaler or seller.
-  if (requestedBuyerType === 'IMPORTER') {
-    // Qualification is based on retrieved source text only. The model's
-    // summary is useful for review, but must not manufacture import evidence.
-    if (!IMPORT_ACTIVITY_EVIDENCE.test(sourceEvidence)) {
-      return {
-        qualified: false,
-        statusCategory: 'EXCLUDED',
-        exclusionReason: 'Excluded: Importer search requires explicit evidence of import activity; selling or stocking the product alone does not qualify.',
-        mappedBuyerType,
-      };
-    }
+  const sourceBackedImporterEvidence = licensedShipmentEvidence || hasExplicitImportActivityEvidence(sourceEvidence, productName ?? '', targetCountry ?? '');
+  const supportedPotentialProspect =
+    ['IMPORTER', 'DISTRIBUTOR', 'WHOLESALER', 'RETAILER'].includes(candidate.entityType) &&
+    Boolean(productName) &&
+    hasProcurementAndProductEvidence(sourceEvidence, productName ?? '', targetCountry ?? '');
+
+  if (requestedBuyerType === 'IMPORTER' && !sourceBackedImporterEvidence && !supportedPotentialProspect) {
+    return {
+      qualified: false,
+      statusCategory: 'EXCLUDED',
+      exclusionReason: 'Excluded: no source-backed import evidence for the target product and destination, or independent product-specific procurement evidence for a potential prospect.',
+      mappedBuyerType,
+    };
   }
 
-  if (candidate.confidenceScore < minConfidenceScore) {
+  if (candidate.confidenceScore === null && !licensedShipmentEvidence) {
+    return { qualified: false, statusCategory: 'EXCLUDED', exclusionReason: 'Excluded: classifier confidence evidence is unavailable.', mappedBuyerType };
+  }
+  if (candidate.confidenceScore !== null && candidate.confidenceScore < minConfidenceScore) {
     return {
       qualified: false,
       statusCategory: 'EXCLUDED',
@@ -380,15 +492,12 @@ export function evaluateBuyerQualification(
     };
   }
 
-  if (candidate.buyerSuitability === 'POTENTIAL_BUYER') {
-    return {
-      qualified: true,
-      statusCategory: 'POTENTIAL_BUYER_REVIEW',
-      exclusionReason: null,
-      mappedBuyerType,
-    };
+  if (candidate.buyerSuitability === 'POTENTIAL_BUYER' || (requestedBuyerType === 'IMPORTER' && !sourceBackedImporterEvidence && supportedPotentialProspect)) {
+    if (!supportedPotentialProspect && !sourceBackedImporterEvidence) {
+      return { qualified: false, statusCategory: 'EXCLUDED', exclusionReason: 'Excluded: potential-buyer classification lacks source-backed product-specific buying or procurement evidence.', mappedBuyerType };
+    }
+    return { qualified: true, statusCategory: 'POTENTIAL_BUYER_REVIEW', exclusionReason: null, mappedBuyerType };
   }
-
   return {
     qualified: true,
     statusCategory: 'QUALIFIED_BUYER',

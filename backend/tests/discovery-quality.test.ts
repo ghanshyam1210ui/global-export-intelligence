@@ -12,6 +12,7 @@ const {
   mockDiscoverySearchCreate,
   mockDiscoveryResultCreateMany,
   mockNotificationCreate,
+  mockSearchImportYetiUsImporters,
 } = vi.hoisted(() => ({
   mockGenerateContent: vi.fn(),
   mockSafeFetchPublicUrl: vi.fn(),
@@ -24,6 +25,7 @@ const {
   mockDiscoverySearchCreate: vi.fn(),
   mockDiscoveryResultCreateMany: vi.fn(),
   mockNotificationCreate: vi.fn(),
+  mockSearchImportYetiUsImporters: vi.fn(),
 }));
 
 vi.mock('@google/genai', () => ({
@@ -41,13 +43,19 @@ vi.mock('../src/config/env.js', () => ({
     GEMINI_MODEL: 'gemini-2.5-flash',
     SERPER_API_KEY: 'unit-test-placeholder',
     SERPAPI_KEY: '',
+    IMPORTYETI_API_KEY: '',
+    IMPORTYETI_ENABLED: false,
     DISCOVERY_MAX_RESULTS_PER_RUN: 25,
     DISCOVERY_REQUEST_TIMEOUT_MS: 10000,
     DISCOVERY_MIN_CONFIDENCE_SCORE: 60,
     DISCOVERY_MAX_HTML_BYTES: 524288,
     DISCOVERY_CLASSIFICATION_BATCH_SIZE: 8,
   },
-  integrationAvailability: { gemini: true, gmail: false, serper: true, serpapi: false, supabase: false },
+  integrationAvailability: { gemini: true, gmail: false, serper: true, serpapi: false, importyeti: false, supabase: false },
+}));
+
+vi.mock('../src/services/importyeti.service.js', () => ({
+  searchImportYetiUsImporters: mockSearchImportYetiUsImporters,
 }));
 
 vi.mock('../src/config/prisma.js', () => ({
@@ -61,6 +69,7 @@ vi.mock('../src/config/prisma.js', () => ({
   },
 }));
 
+import { env, integrationAvailability } from '../src/config/env.js';
 import {
   buildSearchQueries,
   buildSerperLocation,
@@ -69,7 +78,7 @@ import {
   resolveOfficialWebsite,
   runBuyerDiscovery,
 } from '../src/services/discovery.service.js';
-import { classifySearchCandidatesBatch } from '../src/services/discovery-classifier.service.js';
+import { classifySearchCandidatesBatch, evaluateBuyerQualification, findPrimaryCountryMismatch, hasExplicitImportActivityEvidence } from '../src/services/discovery-classifier.service.js';
 
 function htmlRes(text: string, status = 200): Response {
   return new Response(text, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -90,6 +99,13 @@ describe('Buyer Discovery Quality Pipeline', () => {
     mockDiscoverySearchCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 's_1', ...data }));
     mockDiscoveryResultCreateMany.mockResolvedValue({ count: 0 });
     mockNotificationCreate.mockResolvedValue({});
+    mockSearchImportYetiUsImporters.mockReset().mockResolvedValue({
+      enabled: false, queried: false, candidates: [], rawRows: 0,
+      rejectedMissingIdentity: 0, rejectedNoShipmentEvidence: 0, rejectedCountry: 0, rejectedCity: 0,
+      requestCost: 0, totalCompanies: 0, creditsRemaining: null, error: null, errorCode: 'DISABLED',
+    });
+    Object.assign(env as unknown as Record<string, unknown>, { IMPORTYETI_API_KEY: '', IMPORTYETI_ENABLED: false });
+    Object.assign(integrationAvailability as unknown as Record<string, unknown>, { importyeti: false });
   });
 
   it('qualifies genuine importers and potential distributors (even without email/phone), excludes non-buyers, and records accurate history counts', async () => {
@@ -97,8 +113,8 @@ describe('Buyer Discovery Quality Pipeline', () => {
       new Response(
         JSON.stringify({
           organic: [
-            { title: 'Nordic Spice Importers GmbH', link: 'https://nordicspice.example', snippet: 'Imports bulk turmeric into Hamburg.' },
-            { title: 'Alpine Food Distributors AG', link: 'https://alpinefoods.example', snippet: 'Wholesale distributor sourcing bulk spices.' },
+            { title: 'Nordic Spice Importers GmbH', link: 'https://nordicspice.example', snippet: 'Imports bulk turmeric into Germany.' },
+            { title: 'Alpine Food Distributors AG', link: 'https://alpinefoods.example', snippet: 'Wholesale distributor purchasing bulk turmeric for German buyers.' },
             { title: 'India Turmeric Export Factory', link: 'https://indiaspicefactory.example', snippet: 'Manufacturer and exporter of turmeric.' },
             { title: 'Turmeric Suppliers Directory', link: 'https://b2bdir.example/turmeric', snippet: 'B2B suppliers directory.' },
             { title: 'Germany Import Data Provider', link: 'https://tradedata.example/turmeric', snippet: 'Download shipment customs data.' },
@@ -110,8 +126,8 @@ describe('Buyer Discovery Quality Pipeline', () => {
     );
 
     mockSafeFetchPublicUrl.mockImplementation(async (url: string) => {
-      if (url.includes('nordicspice')) return htmlRes('Nordic Spice Importers GmbH imports bulk spices.');
-      if (url.includes('alpinefoods')) return htmlRes('Alpine Food Distributors AG imports bulk culinary spices for wholesale distribution. Contact buy@alpinefoods.example');
+      if (url.includes('nordicspice')) return htmlRes('Nordic Spice Importers GmbH imports bulk turmeric into Germany.');
+      if (url.includes('alpinefoods')) return htmlRes('Alpine Food Distributors AG purchases bulk turmeric for wholesale distribution in Germany. Contact buy@alpinefoods.example');
       return htmlRes('Page content');
     });
 
@@ -140,6 +156,69 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(res.counts.totalSavedBuyers).toBe(2);
   });
 
+  it('persists licensed US shipment matches as pending-verification importers without fabricating website or contact details', async () => {
+    Object.assign(env as unknown as Record<string, unknown>, { IMPORTYETI_API_KEY: 'unit-test-only-not-a-real-key', IMPORTYETI_ENABLED: true });
+    Object.assign(integrationAvailability as unknown as Record<string, unknown>, { importyeti: true });
+    fetchSpy.mockResolvedValue(new Response(JSON.stringify({ organic: [] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    mockSearchImportYetiUsImporters.mockResolvedValueOnce({
+      enabled: true,
+      queried: true,
+      candidates: [{
+        companyName: 'Chicago Cotton Goods LLC',
+        companyProfileUrl: 'https://www.importyeti.com/company/chicago-cotton-goods',
+        companyAddress: '123 West Lake Street Chicago IL 60601 United States',
+        companyWebsiteCandidates: ['chicagocottongoods.example'],
+        companyCountry: 'United States',
+        matchingShipmentDocuments: 14,
+        totalShipmentsOnRecord: 76,
+        productDescriptions: ['Cotton reusable tote bags'],
+        productFilter: 'cotton AND (tote OR canvas OR reusable)',
+      }],
+      rawRows: 1, rejectedMissingIdentity: 0, rejectedNoShipmentEvidence: 0, rejectedCountry: 0, rejectedCity: 0,
+      requestCost: 1, totalCompanies: 1, creditsRemaining: 99, error: null, errorCode: null,
+    });
+
+    const result = await runBuyerDiscovery({
+      productName: 'Indian Cotton Tote Bags',
+      productCategory: 'Textile & Retail',
+      targetCountry: 'United States',
+      targetCity: 'Chicago',
+      buyerType: 'IMPORTER',
+      userId: 'user_1',
+    });
+
+    expect(mockSearchImportYetiUsImporters).toHaveBeenCalledTimes(1);
+    expect(result.qualifiedBuyers).toHaveLength(1);
+    expect(result.qualifiedBuyers[0].classification.confidenceScore).toBeNull();
+    expect(result.qualifiedBuyers[0].buyer.verificationStatus).toBe('PENDING');
+    expect(result.diagnostics.licensedShipmentProvider).toMatchObject({ queried: true, rawRows: 1, accepted: 1, requestCost: 1, creditsRemaining: 99 });
+
+    const created = mockBuyerCreate.mock.calls[0]?.[0]?.data as Record<string, unknown>;
+    expect(created).toMatchObject({
+      companyName: 'Chicago Cotton Goods LLC',
+      website: null,
+      normalizedDomain: null,
+      country: 'United States',
+      city: 'Chicago',
+      buyerType: 'IMPORTER',
+      businessEmail: null,
+      publicPhone: null,
+      sourceProvider: 'importyeti_api',
+      sourceUrl: 'https://www.importyeti.com/company/chicago-cotton-goods',
+      verificationStatus: 'PENDING',
+    });
+    const raw = created.rawExtractedData as { evidenceProvenance: Record<string, unknown>; classification: Record<string, unknown> };
+    expect(raw.evidenceProvenance).toMatchObject({
+      sourceProvider: 'importyeti_api',
+      matchingShipmentDocuments: 14,
+      requestedCountry: 'United States',
+      requestedCity: 'Chicago',
+      importActivityEvidence: true,
+    });
+    expect(raw.evidenceProvenance.providerCompanyWebsiteCandidates).toEqual(['chicagocottongoods.example']);
+    expect(raw.classification.confidenceScore).toBeNull();
+    expect(JSON.stringify(raw)).not.toContain('unit-test-only-not-a-real-key');
+  });
   it('rejects Nordstrom and Michaels from an IMPORTER search when pages only show retail stock/catalogue activity', async () => {
     const organic = [
       {
@@ -210,13 +289,13 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(result.potentialBuyers).toHaveLength(0);
     expect(result.excludedCandidates).toHaveLength(2);
     expect(result.excludedCandidates.map((item) => item.companyName)).toEqual(['Nordstrom', 'Michaels']);
-    expect(result.excludedCandidates.every((item) => item.exclusionReason.includes('explicit evidence of import activity'))).toBe(true);
+    expect(result.excludedCandidates.every((item) => item.exclusionReason.includes('source-backed import evidence'))).toBe(true);
     expect(mockBuyerCreate).not.toHaveBeenCalled();
   });
 
   it('skips duplicate buyers and links existing buyer to caller BuyerCRM', async () => {
-    fetchSpy.mockResolvedValue(new Response(JSON.stringify({ organic: [{ title: 'Nordic Spice', link: 'https://nordicspice.example', snippet: 'Importer' }] }), { status: 200 }));
-    mockSafeFetchPublicUrl.mockResolvedValue(htmlRes('Nordic Spice Importer'));
+    fetchSpy.mockResolvedValue(new Response(JSON.stringify({ organic: [{ title: 'Nordic Spice', link: 'https://nordicspice.example', snippet: 'Imports bulk turmeric into Germany.' }] }), { status: 200 }));
+    mockSafeFetchPublicUrl.mockResolvedValue(htmlRes('Nordic Spice imports bulk turmeric into Germany.'));
     mockGenerateContent.mockResolvedValue({
       text: JSON.stringify({
         results: [{ index: 0, companyName: 'Nordic Spice Importers GmbH', officialWebsite: 'https://nordicspice.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 90, evidence: 'Importer.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false }],
@@ -260,7 +339,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
           index: 0,
           title: 'Windy City Importers',
           sourceUrl: 'https://windycityimporters.example',
-          snippet: 'Imports cotton tote bags in Chicago.',
+          snippet: 'Imports cotton tote bags in Chicago, USA.',
           pageTitle: null,
           pageDescription: null,
           pageTextExcerpt: null,
@@ -294,7 +373,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
           index: 0,
           title: 'Windy City Importers',
           sourceUrl: 'https://windycityimporters.example',
-          snippet: 'Imports cotton tote bags in Chicago.',
+          snippet: 'Imports cotton tote bags in Chicago, USA.',
           pageTitle: null,
           pageDescription: null,
           pageTextExcerpt: null,
@@ -499,7 +578,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
         return new Response(
           JSON.stringify({
             organic: [
-              { title: 'Midwest Eco Bags Co', link: 'https://midwestecobags.example', snippet: 'Imports cotton tote bags in Chicago.' },
+              { title: 'Midwest Eco Bags Co', link: 'https://midwestecobags.example', snippet: 'Imports cotton tote bags in Chicago, USA.' },
               { title: 'Directory Listing', link: dirUrl, snippet: 'Suppliers directory.' },
             ],
           }),
@@ -511,7 +590,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
           JSON.stringify({
             organic: [
               { title: 'Midwest Eco Bags Wholesale', link: 'https://midwestecobags.example/wholesale', snippet: 'Wholesale cotton tote bags.' },
-              { title: 'Great Lakes Promo Distributors', link: 'https://greatlakespromo.example', snippet: 'Distributor importing reusable tote bags for US clients.' },
+              { title: 'Great Lakes Promo Distributors', link: 'https://greatlakespromo.example', snippet: 'US-based distributor purchasing reusable cotton tote bags.' },
               { title: 'Trade Data Provider', link: dataUrl, snippet: 'Customs shipment data.' },
               { title: 'Social Page', link: socialUrl, snippet: 'Social page.' },
             ],
@@ -532,7 +611,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
 
     mockSafeFetchPublicUrl.mockImplementation(async (url: string) => {
       if (url.includes('midwestecobags')) return htmlRes('Midwest Eco Bags Co imports and distributes bulk cotton tote bags.');
-      if (url.includes('greatlakespromo')) return htmlRes('Great Lakes Promo Distributors imports reusable cotton bags for wholesale clients.');
+      if (url.includes('greatlakespromo')) return htmlRes('Great Lakes Promo Distributors purchases reusable cotton tote bags for wholesale distribution in the United States.');
       if (url.includes('jaipurcotton')) return htmlRes('Jaipur Cotton Exports is a leading manufacturer and exporter.');
       if (url.includes('weakevidence')) return htmlRes('Weak Evidence Trading general page.');
       return htmlRes('Page');
@@ -543,7 +622,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
         results: [
           { index: 0, companyName: 'Midwest Eco Bags Co', officialWebsite: 'https://midwestecobags.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 88, evidence: 'Imports bulk cotton tote bags into Chicago.', publicInfo: ['Chicago'], missingInfo: [], isGenericOrArticlePage: false },
           { index: 1, companyName: 'Jaipur Cotton Exports', officialWebsite: 'https://jaipurcotton.example', entityType: 'MANUFACTURER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 90, evidence: 'Manufacturer and exporter with no buying evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
-          { index: 2, companyName: 'Great Lakes Promo Distributors', officialWebsite: 'https://greatlakespromo.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'BUYER', confidenceScore: 84, evidence: 'Distributor importing reusable cotton tote bags for US wholesale clients.', publicInfo: ['USA'], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 2, companyName: 'Great Lakes Promo Distributors', officialWebsite: 'https://greatlakespromo.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 84, evidence: 'Distributor purchasing reusable cotton tote bags for United States wholesale distribution.', publicInfo: ['USA'], missingInfo: ['Import activity'], isGenericOrArticlePage: false },
           { index: 3, companyName: 'Weak Evidence Trading', officialWebsite: 'https://weakevidence.example', entityType: 'IMPORTER', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 55, evidence: 'Insufficient evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
           { index: 4, companyName: 'TradeData', officialWebsite: null, entityType: 'DATA_PROVIDER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 97, evidence: 'Trade data provider.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
         ],
@@ -569,11 +648,18 @@ describe('Buyer Discovery Quality Pipeline', () => {
       expect(body.num).toBe(10);
     }
 
+    expect(res.diagnostics.queries).toHaveLength(6);
+    expect(res.diagnostics.queries.reduce((sum, item) => sum + item.rawHits, 0)).toBe(14);
+    expect(res.diagnostics.final.qualified).toBe(1);
+    expect(res.diagnostics.final.potential).toBe(1);
+    expect(res.diagnostics.final.excluded).toBe(5);
+
     const geminiArgs = mockGenerateContent.mock.calls[0]?.[0] as { contents: string };
     expect(geminiArgs.contents).toContain('Product Category: Textile & Retail');
 
     expect(res.counts.rawSearchResults).toBe(7);
-    expect(res.qualifiedBuyers).toHaveLength(2);
+    expect(res.qualifiedBuyers).toHaveLength(1);
+    expect(res.potentialBuyers).toHaveLength(1);
     expect(res.buyers.map((b) => b.companyName)).toEqual(['Midwest Eco Bags Co', 'Great Lakes Promo Distributors']);
     expect(res.excludedCandidates).toHaveLength(5);
     expect(res.excludedCandidates.some((e) => e.confidenceScore === 55)).toBe(true);
@@ -593,14 +679,14 @@ describe('Buyer Discovery Quality Pipeline', () => {
       return new Response(
         JSON.stringify({
           organic: [
-            { title: 'Windy City Importers', link: 'https://windycityimporters.example', snippet: 'Imports cotton tote bags into Chicago.' },
+            { title: 'Windy City Importers', link: 'https://windycityimporters.example', snippet: 'Imports cotton tote bags into Chicago, USA.' },
           ],
         }),
         { status: 200 },
       );
     });
 
-    mockSafeFetchPublicUrl.mockResolvedValueOnce(htmlRes('Windy City Importers imports cotton tote bags.'));
+    mockSafeFetchPublicUrl.mockResolvedValueOnce(htmlRes('Windy City Importers imports cotton tote bags for the United States market.'));
     mockGenerateContent.mockResolvedValueOnce({
       text: JSON.stringify({
         results: [
@@ -633,5 +719,37 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(failed.search.status).toBe('FAILED');
     expect(failed.errorMessage).toContain('Serper API error: HTTP 503');
     expect(failed.buyers).toHaveLength(0);
+  });
+  it('requires source-backed import, product and destination evidence for an importer', () => {
+    expect(hasExplicitImportActivityEvidence('Fischer Import GmbH imports cotton tote bags into Germany.', 'cotton tote bags', 'United States')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('Fischer Import GmbH, based in Germany, wholesale supplier of cotton tote bags.', 'cotton tote bags', 'United States')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('US Importers directory lists cotton tote bags and suppliers.', 'cotton tote bags', 'United States')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago, USA.', 'cotton tote bags', 'United States')).toBe(true);
+    expect(hasExplicitImportActivityEvidence('A company imports cotton tote bags into Germany. A separate US office serves local customers.', 'cotton tote bags', 'United States')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('A US-based company imports cotton tote bags from India.', 'cotton tote bags', 'United States')).toBe(true);
+    expect(hasExplicitImportActivityEvidence('A US importer imports reusable shopping bags for US distribution.', 'Indian Cotton Tote Bags', 'United States')).toBe(true);
+    expect(hasExplicitImportActivityEvidence('A US importer buys canvas tote bags for resale in the United States.', 'Indian Cotton Tote Bags', 'United States')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago.', 'cotton tote bags', 'United States')).toBe(false);
+    expect(findPrimaryCountryMismatch('Fischer Import GmbH is headquartered in Germany and imports cotton tote bags.', 'United States')).toBe('Germany');
+    expect(findPrimaryCountryMismatch('A US importer buys from Germany and ships to Chicago.', 'United States')).toBeNull();
+  });
+
+  it('keeps a wholesaler with retrieved product-specific purchasing evidence as a prospect, not a verified importer', () => {
+    const candidate = {
+      companyName: 'Chicago Bag Wholesale',
+      officialWebsite: 'https://chicagobagwholesale.example',
+      entityType: 'WHOLESALER' as const,
+      buyerSuitability: 'POTENTIAL_BUYER' as const,
+      confidenceScore: 78,
+      evidence: 'Purchases cotton tote bags for wholesale distribution.',
+      publicInfo: [],
+      missingInfo: ['Import records'],
+      sourceUrl: 'https://chicagobagwholesale.example',
+      isGenericOrArticlePage: false,
+    };
+    const decision = evaluateBuyerQualification(candidate, 60, 'IMPORTER', 'cotton tote bags', 'Chicago Bag Wholesale in Chicago, United States purchases cotton tote bags from suppliers.', 'United States', 'Chicago');
+    expect(decision.qualified).toBe(true);
+    expect(decision.statusCategory).toBe('POTENTIAL_BUYER_REVIEW');
+    expect(decision.mappedBuyerType).toBe('WHOLESALER');
   });
 });

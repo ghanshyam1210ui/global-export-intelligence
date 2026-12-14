@@ -14,6 +14,9 @@ import { safeFetchPublicUrl } from '../utils/safe-fetch.js';
 import {
   classifySearchCandidatesBatch,
   evaluateBuyerQualification,
+  findPrimaryCountryMismatch,
+  hasExplicitImportActivityEvidence,
+  hasProcurementAndProductEvidence,
   isDataProviderHost,
   isDirectoryHost,
   isLikelyArticleOrCategoryPage,
@@ -25,6 +28,7 @@ import {
   type ClassificationInputItem,
   type ClassifiedCandidate,
 } from './discovery-classifier.service.js';
+import { searchImportYetiUsImporters } from './importyeti.service.js';
 
 export interface DiscoveryQueryInput {
   productName: string;
@@ -65,7 +69,7 @@ export interface ExcludedDiscoveryCandidate {
   officialWebsite: string | null;
   entityType: string;
   buyerSuitability: string;
-  confidenceScore: number;
+  confidenceScore: number | null;
   exclusionReason: string;
   evidence: string;
 }
@@ -80,6 +84,7 @@ interface SearchResultItem {
   title: string;
   url: string;
   snippet: string;
+  queryIndex?: number;
 }
 
 export interface SearchGeoOptions {
@@ -951,22 +956,50 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   let providerUsed = activeProvider.name;
   let errorMessage: string | null = null;
   let hadSuccessfulQuery = false;
+  const queryDiagnostics = queries.map((query) => ({
+    query,
+    provider: activeProvider.name,
+    rawHits: 0,
+    uniqueDomains: 0,
+    fetchAttempts: 0,
+    fetchSuccesses: 0,
+    fetchFailures: 0,
+    parseSuccesses: 0,
+    fetchStatuses: {} as Record<string, number>,
+    exclusionReasons: {} as Record<string, number>,
+    candidateTypes: {} as Record<string, number>,
+    importerEvidenceHits: 0,
+    countryMismatches: 0,
+    aiFailures: 0,
+    duplicateUrls: 0,
+    duplicateDomains: 0,
+    qualifiedImportersOrBuyers: 0,
+    potentialBuyingProspects: 0,
+    rfqOpportunities: 0,
+    databaseDuplicates: 0,
+  }));
 
   for (let i = 0; i < queries.length; i++) {
     const q = queries[i];
     try {
       const batchResults = await activeProvider.search(q, limit, geo);
-      searchResultBatches.push(batchResults);
+      queryDiagnostics[i].rawHits = batchResults.length;
+      queryDiagnostics[i].uniqueDomains = new Set(batchResults.map((item) => extractDomain(item.url)).filter(Boolean)).size;
+      searchResultBatches.push(batchResults.map((item) => ({ ...item, queryIndex: i })));
       hadSuccessfulQuery = true;
       errorMessage = null;
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Discovery search failed';
+      queryDiagnostics[i].fetchStatuses.SEARCH_ERROR = (queryDiagnostics[i].fetchStatuses.SEARCH_ERROR ?? 0) + 1;
       logger.warn({ err: errMsg, provider: activeProvider.name, queryIndex: i }, 'Discovery search query failed');
       if (i === 0 && activeProvider.name !== 'web_discovery') {
         try {
           const fallback = new PublicWebDiscoveryProvider();
           const fallbackResults = await fallback.search(q, limit, geo);
-          searchResultBatches.push(fallbackResults);
+          queryDiagnostics[i].provider = fallback.name;
+          queryDiagnostics[i].rawHits = fallbackResults.length;
+          queryDiagnostics[i].uniqueDomains = new Set(fallbackResults.map((item) => extractDomain(item.url)).filter(Boolean)).size;
+          searchResultBatches.push(fallbackResults.map((item) => ({ ...item, queryIndex: i })));
           providerUsed = fallback.name;
           hadSuccessfulQuery = true;
           errorMessage = null;
@@ -998,11 +1031,12 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   for (const item of rawSearchResults) {
     const cleanUrl = normalizeWebsiteUrl(item.url);
     const domain = extractDomain(item.url);
-    if (!cleanUrl || !domain) continue;
-    if (seenUrls.has(cleanUrl)) continue;
+    const queryDiagnostic = queryDiagnostics[item.queryIndex ?? 0];
+    if (!cleanUrl || !domain) { queryDiagnostic.fetchStatuses.INVALID_RESULT = (queryDiagnostic.fetchStatuses.INVALID_RESULT ?? 0) + 1; continue; }
+    if (seenUrls.has(cleanUrl)) { queryDiagnostic.duplicateUrls++; continue; }
     // A directory can host many different buyer-listing pages; do not collapse
     // every path on that host into a single search result.
-    if (!isDirectoryHost(item.url) && seenDomains.has(domain)) continue;
+    if (!isDirectoryHost(item.url) && seenDomains.has(domain)) { queryDiagnostic.duplicateDomains++; continue; }
     seenUrls.add(cleanUrl);
     if (!isDirectoryHost(item.url)) seenDomains.add(domain);
     searchResults.push(item);
@@ -1018,6 +1052,11 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     ),
   );
   const directoryBuyerLeads = directoryLeadGroups.flat();
+  expandableDirectoryPages.forEach((item, index) => {
+    const queryDiagnostic = queryDiagnostics[item.queryIndex ?? 0];
+    queryDiagnostic.rfqOpportunities += directoryLeadGroups[index]?.length ?? 0;
+    queryDiagnostic.exclusionReasons.DIRECTORY = (queryDiagnostic.exclusionReasons.DIRECTORY ?? 0) + 1;
+  });
   const directoryLeadsBySource = new Map<string, DirectoryBuyerLead[]>(
     expandableDirectoryPages.map(
       (item, index): [string, DirectoryBuyerLead[]] => [
@@ -1074,7 +1113,9 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     const domain = extractDomain(item.url);
     if (!cleanUrl || !domain) continue;
 
+    const queryDiagnostic = queryDiagnostics[item.queryIndex ?? 0];
     if (isBagProduct(input.productName) && isKnownSupplierHost(cleanUrl)) {
+      queryDiagnostic.exclusionReasons.KNOWN_SUPPLIER = (queryDiagnostic.exclusionReasons.KNOWN_SUPPLIER ?? 0) + 1;
       excludedCandidates.push({
         title: item.title,
         companyName: item.title,
@@ -1090,6 +1131,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     }
 
     if (isSocialOrMarketplaceHost(cleanUrl)) {
+      queryDiagnostic.exclusionReasons.SOCIAL_OR_MARKETPLACE = (queryDiagnostic.exclusionReasons.SOCIAL_OR_MARKETPLACE ?? 0) + 1;
       excludedCandidates.push({
         title: item.title,
         companyName: null,
@@ -1112,6 +1154,15 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       knownDirectory || knownDataProvider
         ? null
         : await extractCompanyMetadataFromUrl(cleanUrl);
+    if (!knownDirectory && !knownDataProvider) {
+      queryDiagnostic.fetchAttempts++;
+      const status = meta?.httpStatus === null || meta?.httpStatus === undefined ? (meta?.error ? 'ERROR' : 'NO_RESPONSE') : String(meta.httpStatus);
+      queryDiagnostic.fetchStatuses[status] = (queryDiagnostic.fetchStatuses[status] ?? 0) + 1;
+      if (meta?.httpStatus !== null && meta?.httpStatus !== undefined && meta.httpStatus >= 200 && meta.httpStatus < 300) {
+        queryDiagnostic.fetchSuccesses++;
+        if (meta.pageTextExcerpt && meta.pageTextExcerpt.length >= 100) queryDiagnostic.parseSuccesses++;
+      } else queryDiagnostic.fetchFailures++;
+    }
 
     const index = candidatesToClassify.length;
     candidatesToClassify.push({
@@ -1171,15 +1222,24 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       entry.meta?.description,
       entry.meta?.pageTextExcerpt,
     ].filter(Boolean).join(' ');
+    const evidenceCapturedAt = new Date().toISOString();
 
+    const queryDiagnostic = queryDiagnostics[entry.item.queryIndex ?? 0];
+    if (hasExplicitImportActivityEvidence(sourceEvidence, input.productName, input.targetCountry)) queryDiagnostic.importerEvidenceHits++;
+    if (findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)) queryDiagnostic.countryMismatches++;
+    queryDiagnostic.candidateTypes[classifiedCandidate.entityType] = (queryDiagnostic.candidateTypes[classifiedCandidate.entityType] ?? 0) + 1;
     const decision = evaluateBuyerQualification(
       classifiedCandidate,
       env.DISCOVERY_MIN_CONFIDENCE_SCORE,
       input.buyerType ?? 'IMPORTER',
       input.productName,
       sourceEvidence,
+      input.targetCountry,
+      input.targetCity,
     );
     if (!decision.qualified || !classifiedCandidate.companyName) {
+      const exclusionKey = (decision.exclusionReason ?? 'Excluded by buyer qualification rules').split(':')[0] ?? 'Other';
+      queryDiagnostic.exclusionReasons[exclusionKey] = (queryDiagnostic.exclusionReasons[exclusionKey] ?? 0) + 1;
       excludedCandidates.push({
         title: entry.item.title,
         companyName: classifiedCandidate.companyName,
@@ -1223,6 +1283,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     });
 
     if (dup) {
+      queryDiagnostic.exclusionReasons.DATABASE_DUPLICATE = (queryDiagnostic.exclusionReasons.DATABASE_DUPLICATE ?? 0) + 1;
+      queryDiagnostic.databaseDuplicates++;
       duplicatesCount++;
       await prisma.buyerCRM.upsert({
         where: { userId_buyerId: { userId: input.userId, buyerId: dup.id } },
@@ -1257,6 +1319,19 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
           allEmails: officialMeta?.emails ?? [],
           allPhones: officialMeta?.phones ?? [],
           httpStatus: officialMeta?.httpStatus ?? null,
+          evidenceProvenance: {
+            sourceUrl: entry.item.url,
+            sourceProvider: providerUsed,
+            capturedAt: evidenceCapturedAt,
+            sourceExcerpt: sourceEvidence.slice(0, 2400),
+            importActivityEvidence: hasExplicitImportActivityEvidence(sourceEvidence, input.productName, input.targetCountry),
+            potentialProcurementEvidence: hasProcurementAndProductEvidence(sourceEvidence, input.productName, input.targetCountry),
+            requestedCountry: input.targetCountry,
+            requestedCity: input.targetCity ?? null,
+            countryMatchRationale: findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)
+              ? `Excluded because source identifies primary location in ${findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)}.`
+              : 'No explicit conflicting primary-country evidence was found. The result passed a same-source-sentence product and target-country evidence check.',
+          },
           classification: {
             entityType: classifiedCandidate.entityType,
             buyerSuitability: classifiedCandidate.buyerSuitability,
@@ -1292,11 +1367,217 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     };
     if (itemPayload.reviewStatus === 'POTENTIAL_BUYER_REVIEW') {
       potentialBuyers.push(itemPayload);
+      queryDiagnostic.potentialBuyingProspects++;
     } else {
       qualifiedBuyers.push(itemPayload);
+      queryDiagnostic.qualifiedImportersOrBuyers++;
     }
   }
 
+  const normalizedTargetCountry = input.targetCountry.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+  const isUnitedStatesTarget = ['united states', 'united states of america', 'usa', 'us'].includes(normalizedTargetCountry);
+  const isImporterSearch = (input.buyerType ?? 'IMPORTER') === 'IMPORTER';
+  const licensedShipmentProviderDiagnostics = {
+    provider: 'importyeti_api',
+    enabled: integrationAvailability.importyeti,
+    requested: isUnitedStatesTarget && isImporterSearch,
+    queried: false,
+    rawRows: 0,
+    accepted: 0,
+    rejectedMissingIdentity: 0,
+    rejectedNoShipmentEvidence: 0,
+    rejectedCountry: 0,
+    rejectedCity: 0,
+    requestCost: 0,
+    creditsRemaining: null as number | null,
+    totalCompanies: 0,
+    errorCode: null as string | null,
+    error: null as string | null,
+  };
+
+  // One bounded ImportYeti request is allowed only for an explicitly enabled U.S. importer search.
+  if (licensedShipmentProviderDiagnostics.requested && env.IMPORTYETI_ENABLED) {
+    const providerResult = await searchImportYetiUsImporters({
+      enabled: env.IMPORTYETI_ENABLED,
+      apiKey: env.IMPORTYETI_API_KEY,
+      productName: input.productName,
+      targetCity: input.targetCity,
+      timeoutMs: env.DISCOVERY_REQUEST_TIMEOUT_MS,
+    });
+    licensedShipmentProviderDiagnostics.queried = providerResult.queried;
+    licensedShipmentProviderDiagnostics.rawRows = providerResult.rawRows;
+    licensedShipmentProviderDiagnostics.accepted = providerResult.candidates.length;
+    licensedShipmentProviderDiagnostics.rejectedMissingIdentity = providerResult.rejectedMissingIdentity;
+    licensedShipmentProviderDiagnostics.rejectedNoShipmentEvidence = providerResult.rejectedNoShipmentEvidence;
+    licensedShipmentProviderDiagnostics.rejectedCountry = providerResult.rejectedCountry;
+    licensedShipmentProviderDiagnostics.rejectedCity = providerResult.rejectedCity;
+    licensedShipmentProviderDiagnostics.requestCost = providerResult.requestCost;
+    licensedShipmentProviderDiagnostics.creditsRemaining = providerResult.creditsRemaining;
+    licensedShipmentProviderDiagnostics.totalCompanies = providerResult.totalCompanies;
+    licensedShipmentProviderDiagnostics.errorCode = providerResult.errorCode;
+    licensedShipmentProviderDiagnostics.error = providerResult.error;
+
+    if (providerResult.errorCode) {
+      logger.warn({ provider: 'importyeti_api', errorCode: providerResult.errorCode }, 'Licensed shipment data provider did not return candidates');
+    }
+
+    for (const shipmentCandidate of providerResult.candidates) {
+      const capturedAt = new Date().toISOString();
+      const shipmentDescription = shipmentCandidate.productDescriptions.join('; ');
+      const sourceEvidence = [
+        'ImportYeti U.S. import shipment dataset returned ' + shipmentCandidate.matchingShipmentDocuments + ' matching shipment documents.',
+        'Product description: ' + shipmentDescription,
+        'Company address: ' + shipmentCandidate.companyAddress,
+        'Company country code: US',
+      ].filter(Boolean).join(' ');
+      const classifiedCandidate: ClassifiedCandidate = {
+        companyName: shipmentCandidate.companyName,
+        officialWebsite: null,
+        entityType: 'IMPORTER',
+        buyerSuitability: 'BUYER',
+        confidenceScore: null,
+        evidence: 'ImportYeti reports ' + shipmentCandidate.matchingShipmentDocuments + ' U.S. import shipment documents matching the product filter. Product description: ' + shipmentDescription + '. This shipment-provider evidence still requires independent company verification.',
+        publicInfo: [
+          'Matching shipment documents: ' + shipmentCandidate.matchingShipmentDocuments,
+          ...(shipmentDescription ? ['Provider product descriptions: ' + shipmentDescription] : []),
+          ...(shipmentCandidate.companyAddress ? ['Provider company address: ' + shipmentCandidate.companyAddress] : []),
+        ],
+        missingInfo: [
+          'Independent verification of the company identity and current operating status',
+          'Official website and direct contact details were not independently established',
+        ],
+        sourceUrl: shipmentCandidate.companyProfileUrl,
+        isGenericOrArticlePage: false,
+      };
+      const decision = evaluateBuyerQualification(
+        classifiedCandidate,
+        env.DISCOVERY_MIN_CONFIDENCE_SCORE,
+        'IMPORTER',
+        input.productName,
+        sourceEvidence,
+        'United States',
+        input.targetCity,
+        'IMPORTYETI_US_IMPORT_BOL_PRODUCT_MATCH',
+      );
+      if (!decision.qualified) {
+        excludedCandidates.push({
+          title: shipmentCandidate.companyName,
+          companyName: shipmentCandidate.companyName,
+          sourceUrl: shipmentCandidate.companyProfileUrl,
+          officialWebsite: null,
+          entityType: classifiedCandidate.entityType,
+          buyerSuitability: classifiedCandidate.buyerSuitability,
+          confidenceScore: 0,
+          exclusionReason: decision.exclusionReason ?? 'Excluded by deterministic shipment-evidence checks.',
+          evidence: sourceEvidence.slice(0, 1600),
+        });
+        continue;
+      }
+
+      const duplicate = await findDuplicateBuyer({
+        companyName: shipmentCandidate.companyName,
+        website: null,
+        businessEmail: null,
+        userId: input.userId,
+      });
+      if (duplicate) {
+        duplicatesCount++;
+        await prisma.buyerCRM.upsert({
+          where: { userId_buyerId: { userId: input.userId, buyerId: duplicate.id } },
+          update: {},
+          create: { userId: input.userId, buyerId: duplicate.id },
+        });
+        resultBuyerIds.push(duplicate.id);
+        continue;
+      }
+
+      const buyer = await prisma.buyer.create({
+        data: {
+          companyName: shipmentCandidate.companyName,
+          normalizedName: normalizeCompanyName(shipmentCandidate.companyName),
+          website: null,
+          normalizedDomain: null,
+          country: 'United States',
+          city: input.targetCity?.trim() || null,
+          address: shipmentCandidate.companyAddress || null,
+          businessCategory: input.productCategory?.trim() || null,
+          industry: input.industry?.trim() || null,
+          buyerType: 'IMPORTER',
+          productsHandled: shipmentCandidate.productDescriptions,
+          businessEmail: null,
+          publicPhone: null,
+          linkedinUrl: null,
+          sourceUrl: shipmentCandidate.companyProfileUrl,
+          sourceProvider: 'importyeti_api',
+          verificationStatus: 'PENDING',
+          rawExtractedData: {
+            evidenceProvenance: {
+              sourceUrl: shipmentCandidate.companyProfileUrl,
+              sourceProvider: 'importyeti_api',
+              capturedAt,
+              sourceExcerpt: sourceEvidence.slice(0, 2400),
+              importActivityEvidence: true,
+              potentialProcurementEvidence: false,
+              requestedCountry: input.targetCountry,
+              requestedCity: input.targetCity ?? null,
+              countryMatchRationale: 'The licensed U.S. import dataset returned company_country_code=US.',
+              cityMatchRationale: input.targetCity ? 'A returned company address explicitly matched ' + input.targetCity + '.' : 'No city-specific filter was requested.',
+              matchingShipmentDocuments: shipmentCandidate.matchingShipmentDocuments,
+              totalShipmentsOnRecord: shipmentCandidate.totalShipmentsOnRecord,
+              productDescriptions: shipmentCandidate.productDescriptions,
+              productFilter: shipmentCandidate.productFilter,
+              providerRequestCost: providerResult.requestCost,
+              providerCreditsRemaining: providerResult.creditsRemaining,
+              providerCompanyWebsiteCandidates: shipmentCandidate.companyWebsiteCandidates,
+            },
+            classification: {
+              source: 'licensed_shipment_provider',
+              confidenceScore: null,
+              entityType: 'IMPORTER',
+              buyerSuitability: 'BUYER',
+              evidence: classifiedCandidate.evidence,
+              missingInfo: classifiedCandidate.missingInfo,
+            },
+          },
+        },
+      });
+      await prisma.buyerCRM.create({ data: { userId: input.userId, buyerId: buyer.id } });
+      await prisma.buyerActivity.create({
+        data: {
+          userId: input.userId,
+          buyerId: buyer.id,
+          action: 'DISCOVERY',
+          description: 'Added from licensed U.S. import shipment evidence (' + shipmentCandidate.matchingShipmentDocuments + ' matching shipment documents).',
+        },
+      });
+      resultBuyerIds.push(buyer.id);
+      savedBuyers.push(buyer);
+      qualifiedBuyers.push({ buyer, classification: classifiedCandidate, reviewStatus: 'QUALIFIED_BUYER' });
+    }
+  }
+  for (const failure of classificationFailures) {
+    const matched = candidatesToClassify.find((entry) => entry.item.url === failure.sourceUrl);
+    if (matched) queryDiagnostics[matched.item.queryIndex ?? 0].aiFailures++;
+  }
+  const discoveryDiagnostics = {
+    provider: providerUsed,
+    licensedShipmentProvider: licensedShipmentProviderDiagnostics,
+    queries: queryDiagnostics,
+    rawHits: queryDiagnostics.reduce((sum, item) => sum + item.rawHits, 0),
+    uniqueSearchUrls: searchResults.length,
+    uniqueCompanyDomains: new Set(finalSearchResults.map((item) => extractDomain(item.url)).filter(Boolean)).size,
+    fetchedPages: queryDiagnostics.reduce((sum, item) => sum + item.fetchAttempts, 0),
+    fetchSuccesses: queryDiagnostics.reduce((sum, item) => sum + item.fetchSuccesses, 0),
+    fetchFailures: queryDiagnostics.reduce((sum, item) => sum + item.fetchFailures, 0),
+    parseSuccesses: queryDiagnostics.reduce((sum, item) => sum + item.parseSuccesses, 0),
+    importerEvidenceHits: queryDiagnostics.reduce((sum, item) => sum + item.importerEvidenceHits, 0) + licensedShipmentProviderDiagnostics.accepted,
+    countryMismatches: queryDiagnostics.reduce((sum, item) => sum + item.countryMismatches, 0),
+    classificationFailures: classificationFailures.length,
+    duplicateSearchUrls: queryDiagnostics.reduce((sum, item) => sum + item.duplicateUrls, 0),
+    duplicateDomains: queryDiagnostics.reduce((sum, item) => sum + item.duplicateDomains, 0),
+    databaseDuplicates: queryDiagnostics.reduce((sum, item) => sum + item.databaseDuplicates, 0),
+    final: { qualified: qualifiedBuyers.length, potential: potentialBuyers.length, rfqs: directoryBuyerLeads.length, excluded: excludedCandidates.length },
+  };
   const finalStatus =
     (errorMessage && savedBuyers.length === 0) ||
     (candidatesToClassify.length > 0 && classificationFailures.length === candidatesToClassify.length && savedBuyers.length === 0)
@@ -1317,6 +1598,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       status: finalStatus,
       resultsCount: savedBuyers.length,
       duplicatesCount,
+      diagnostics: discoveryDiagnostics,
       errorMessage:
         errorMessage ??
         (classificationFailures.length > 0 && savedBuyers.length === 0
@@ -1345,10 +1627,12 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     });
   }
 
+
   logger.info(
     {
       provider: providerUsed,
       queryCount: queries.length,
+      discoveryDiagnostics,
       organicResultCount: rawSearchResults.length,
       uniqueResultCount: searchResults.length,
       companyPageCount: finalSearchResults.length,
@@ -1372,8 +1656,9 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     directoryBuyerLeads,
     classificationFailures,
     duplicatesCount,
+    diagnostics: discoveryDiagnostics,
     counts: {
-      rawSearchResults: searchResults.length + directoryBuyerLeads.length,
+      rawSearchResults: searchResults.length + directoryBuyerLeads.length + licensedShipmentProviderDiagnostics.rawRows,
       qualifiedNewBuyers: qualifiedBuyers.length,
       potentialBuyersNeedingReview: potentialBuyers.length,
       totalSavedBuyers: savedBuyers.length,

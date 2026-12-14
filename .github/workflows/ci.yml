@@ -12,11 +12,43 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: gei
+          POSTGRES_PASSWORD: gei
+          POSTGRES_DB: gei_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gei -d gei_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
-      DATABASE_URL: postgresql://gei:gei@localhost:5432/gei_test
-      DIRECT_URL: postgresql://gei:gei@localhost:5432/gei_test
+      DATABASE_URL: postgresql://gei:gei@localhost:5432/gei_test?schema=public
+      DIRECT_URL: postgresql://gei:gei@localhost:5432/gei_test?schema=public
+      REDIS_URL: redis://localhost:6380
+      REDIS_HOST: localhost
+      REDIS_PORT: '6380'
+      REPORTS_DIR: ./storage/test-reports
       NODE_ENV: test
+      GEI_INTEGRATION_TESTS: '1'
+      SEED_ADMIN_EMAIL: ci-admin@gei-test.local
+      SEED_ADMIN_PASSWORD: ci-only-gei-integration-password-2026
+      JWT_SECRET: ci-only-jwt-secret-value-not-used-in-production-123456
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-value-not-used-in-production-123456
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,9 +61,17 @@ jobs:
         run: npm ci
       - name: Generate Prisma Client
         run: npm run prisma:generate
+      - name: Validate Prisma schema
+        run: npm --workspace=backend run prisma:validate
+      - name: Apply migrations to isolated CI database
+        run: npx prisma migrate deploy --schema backend/prisma/schema.prisma
+      - name: Seed isolated CI fixtures
+        run: npm --workspace=backend run prisma:seed
       - name: Typecheck
         run: npm run typecheck
       - name: Unit and frontend tests
         run: npm test
+      - name: PostgreSQL/Redis integration tests
+        run: mkdir -p storage/test-reports && npm --workspace=backend run test:integration
       - name: Production build
         run: npm run build
