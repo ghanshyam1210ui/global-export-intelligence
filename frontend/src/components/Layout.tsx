@@ -13,11 +13,13 @@ import {
   LayoutDashboard,
   LogOut,
   Mail,
+  Menu,
   Plug,
   Search,
   Settings,
   Shield,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
@@ -42,6 +44,7 @@ const navItems = [
 export function Layout() {
   const { user, logout } = useAuth();
   const [unreadCount, setUnreadCount] = useState(0);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     apiRequest<Array<{ isRead: boolean }>>('/notifications')
@@ -51,7 +54,30 @@ export function Layout() {
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-900 text-slate-100">
+      {mobileNavOpen && (
+        <button
+          type="button"
+          aria-label="Dismiss navigation menu"
+          onClick={() => setMobileNavOpen(false)}
+          className="fixed inset-0 z-30 bg-slate-950/50 md:hidden"
+        />
+      )}
+      <button
+        type="button"
+        aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+        aria-expanded={mobileNavOpen}
+        aria-controls="gei-primary-navigation"
+        onClick={() => setMobileNavOpen((open) => !open)}
+        className="fixed left-4 top-4 z-50 flex h-10 w-10 items-center justify-center rounded-lg bg-slate-900 text-white shadow-lg md:hidden"
+      >
+        {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+      </button>
+      <aside
+        id="gei-primary-navigation"
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-900 text-slate-100 shadow-xl transition-transform duration-200 ease-out md:static md:translate-x-0 md:shadow-none md:transition-none ${
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
         <div className="flex items-center gap-2.5 border-b border-slate-800 px-5 py-4">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white font-bold">
             <Activity className="h-5 w-5" />
@@ -70,6 +96,7 @@ export function Layout() {
                 key={item.to}
                 to={item.to}
                 end={item.to === '/'}
+                onClick={() => setMobileNavOpen(false)}
                 className={({ isActive }) =>
                   `flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                     isActive
@@ -94,6 +121,7 @@ export function Layout() {
           {user?.role === 'ADMIN' && (
             <NavLink
               to="/admin"
+              onClick={() => setMobileNavOpen(false)}
               className={({ isActive }) =>
                 `mt-2 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   isActive
@@ -126,7 +154,7 @@ export function Layout() {
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto p-6 lg:p-8">
+      <main className="min-w-0 flex-1 overflow-y-auto p-4 pt-16 md:p-6 lg:p-8">
         <Outlet />
       </main>
     </div>
