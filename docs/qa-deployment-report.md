@@ -20,7 +20,7 @@
 | Railway backend | Deployment `a56afce1-4e01-41fa-9f45-7410e6017682`, source SHA matches main | Pass |
 | Railway Postgres / Redis | Both online, one replica each, no active warning/critical alert | Pass |
 | Railway runtime | Three migrations found; no pending migrations; API listening; BullMQ worker initialized | Pass |
-| Cloudflare production build check | Earlier build `acbf82ac-b3fd-4ca4-a57c-b7fb7888718a` reported success; latest recorded main check points to build `74ae18a9-f106-4165-abb4-670c13a7cda2` and reports failure. Private build log unavailable. | Conflicting / not accepted |
+| Cloudflare production build check | Earlier build `acbf82ac-b3fd-4ca4-a57c-b7fb7888718a` reported success; latest recorded main check points to build `74ae18a9-f106-4165-abb4-670c13a7cda2` and reports failure. Private build log unavailable. The official Workers Builds API requires a user-scoped token with `Workers Builds Configuration: Edit` and optionally `Workers Scripts: Read` for Worker-tag lookup; account-scoped tokens are not accepted. | Conflicting / not accepted |
 | Public frontend + proxy | No successful external HTTP/browser response observed from this execution session | Not verified |
 | Authentication / RBAC end-to-end | No signed-in production browser test session available | Not verified |
 | Buyer Discovery production smoke | Not run; it can write search history and qualified Buyer/CRM records | Not run |
@@ -78,7 +78,8 @@ Current root README, architecture reference, environment reference, operations r
 
 ## Acceptance blockers and required authorization
 
-1. **Live browser smoke test:** provide an authorized session/computer-access path for the GEI site, or a supported external browser execution path. Verify the homepage, `/discovery`, authentication and `/api/health` through the Cloudflare Worker.
+1. **Cloudflare release logs/settings:** grant access through a secure user-scoped Cloudflare Builds API integration/token (`Workers Builds Configuration: Edit`; optionally `Workers Scripts: Read` for Worker-tag lookup), or have the account owner inspect the latest failed build and configure the documented build settings/watch paths. Do not share tokens in chat.
+2. **Live browser smoke test:** provide an authorized session/computer-access path for the GEI site, or a supported external browser execution path. Verify the homepage, `/discovery`, authentication and `/api/health` through the Cloudflare Worker.
 2. **Authenticated module workflows:** use controlled ADMIN, MEMBER and VIEWER test accounts to verify permissions, two-user CRM/report isolation, Discovery history, reports/downloads, OAuth, and UI actions. Do not use production records as fixtures or trigger mail.
 3. **Paid shipment provider:** an authorized ImportYeti account, accepted provider terms and available credits are needed before configuring `IMPORTYETI_API_KEY` and enabling the adapter.
 4. **Gmail OAuth:** confirm consent and connection from a controlled Google account; only test connection/refresh, not message sending.
