@@ -37,6 +37,8 @@ const envSchema = z.object({
 
   SERPER_API_KEY: z.string().optional().default(''),
   SERPAPI_KEY: z.string().optional().default(''),
+  IMPORTYETI_API_KEY: z.string().optional().default(''),
+  IMPORTYETI_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   DISCOVERY_MAX_RESULTS_PER_RUN: z.coerce.number().int().positive().default(25),
   DISCOVERY_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
   DISCOVERY_MIN_CONFIDENCE_SCORE: z.coerce.number().int().min(0).max(100).default(60),
@@ -75,5 +77,6 @@ export const integrationAvailability = {
   gmail: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.TOKEN_ENCRYPTION_KEY),
   serper: Boolean(env.SERPER_API_KEY && env.SERPER_API_KEY.trim().length > 0),
   serpapi: Boolean(env.SERPAPI_KEY && env.SERPAPI_KEY.trim().length > 0),
+  importyeti: Boolean(env.IMPORTYETI_ENABLED && env.IMPORTYETI_API_KEY && env.IMPORTYETI_API_KEY.trim().length > 0),
   supabase: Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY),
 };
