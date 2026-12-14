@@ -31,12 +31,15 @@ jobs:
           all_exit=$?
           npm audit --omit=dev --json > npm-audit-production.json
           production_exit=$?
+          npm audit --workspace=frontend --json > npm-audit-frontend.json
+          frontend_exit=$?
           set -e
           node <<'NODE'
           const fs = require('node:fs');
           for (const [file, label] of [
             ['npm-audit-all.json', 'ALL WORKSPACES'],
-            ['npm-audit-production.json', 'PRODUCTION DEPENDENCIES ONLY']
+            ['npm-audit-production.json', 'PRODUCTION DEPENDENCIES ONLY'],
+            ['npm-audit-frontend.json', 'FRONTEND WORKSPACE (CLOUDFLARE WORKER BUILD)']
           ]) {
             const report = JSON.parse(fs.readFileSync(file, 'utf8'));
             const totals = report.metadata?.vulnerabilities ?? {};
@@ -66,7 +69,7 @@ jobs:
             }
           }
           NODE
-          echo "npm audit exit codes: all=${all_exit}, production-only=${production_exit} (reporting job retains both JSON files)."
+          echo "npm audit exit codes: all=${all_exit}, production-only=${production_exit}, frontend=${frontend_exit} (reporting job retains all JSON files)."
       - name: Upload npm audit reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -75,5 +78,6 @@ jobs:
           path: |
             npm-audit-all.json
             npm-audit-production.json
+            npm-audit-frontend.json
           if-no-files-found: ignore
           retention-days: 14
