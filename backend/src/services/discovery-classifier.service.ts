@@ -278,7 +278,7 @@ export function mapEntityToBuyerType(
 }
 
 const IMPORT_ACTIVITY_EVIDENCE = /\b(?:imports|imported|importing|import\s+(?:into|to|from|of)|import\s+activity|import\s+shipments|import\s+records|importer\s+of|importers\s+of|customs\s+records|bill\s+of\s+lading)\b/i;
-const PROCUREMENT_ACTIVITY_EVIDENCE = /\b(?:buy|buys|buying|purchase|purchases|purchasing|procurement|sourcing|source|supplier onboarding|vendor registration|rfq|request for quote|category buyer|merchandising|stockist|wholesale buyer|seeking suppliers|looking for suppliers|tender)\b/i;
+const PROCUREMENT_ACTIVITY_EVIDENCE = /\b(?:buy|buys|buying|purchase|purchases|purchasing|procurement|sourcing|supplier onboarding|vendor registration|rfq|request for quote|category buyer|wholesale buyer|seeking suppliers|looking for suppliers|tender)\b/i;
 
 const PRIMARY_LOCATION_COUNTRIES: Record<string, { label: string; aliases: string[] }> = {
   'united states': { label: 'United States', aliases: ['United States', 'USA', 'US', 'America', 'U.S.A.', 'U.S.'] },
@@ -319,24 +319,48 @@ export function findPrimaryCountryMismatch(sourceEvidence: string, targetCountry
   return null;
 }
 
+function containsTargetCountry(segment: string, targetCountry: string): boolean {
+  const normalized = ' ' + canonicalizeEvidence(segment) + ' ';
+  const aliases = getTargetCountryAliases(targetCountry);
+  return aliases.some((alias) => {
+    const country = canonicalizeEvidence(alias);
+    if (!country) return false;
+    // The short US token is ambiguous in ordinary English; only accept it as a location descriptor.
+    if (country === 'us' || country === 'u s') {
+      return /\b(?:in|into|to|within|across|serving|based in)\s+us\b|\bus[- ]based\b|\bus\s+(?:importer|buyer|wholesaler|distributor|retailer|company|market|customers)\b/i.test(segment);
+    }
+    return normalized.includes(' ' + country + ' ');
+  });
+}
+
+function getEvidenceSentences(sourceEvidence: string): string[] {
+  return sourceEvidence.split(/[\n.!?;]+/).map((sentence) => sentence.trim()).filter(Boolean);
+}
+
+function productMatchCount(sentence: string, productName: string): number {
+  const normalized = ' ' + canonicalizeEvidence(sentence) + ' ';
+  const terms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
+  return terms.filter((term) => normalized.includes(' ' + term + ' ')).length;
+}
+
 export function hasExplicitImportActivityEvidence(sourceEvidence: string, productName = '', targetCountry = ''): boolean {
-  const normalized = canonicalizeEvidence(sourceEvidence);
-  if (!IMPORT_ACTIVITY_EVIDENCE.test(sourceEvidence)) return false;
-  const productTerms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
-  const productMatches = productTerms.filter((term) => normalized.includes(term)).length;
-  if (productMatches < Math.min(2, productTerms.length)) return false;
-  const destinationTerms = getTargetCountryAliases(targetCountry).map(canonicalizeEvidence).filter(Boolean);
-  return destinationTerms.some((term) => normalized.includes(' ' + term + ' ') || normalized.startsWith(term + ' '));
+  const terms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
+  if (terms.length === 0) return false;
+  return getEvidenceSentences(sourceEvidence).some((sentence) =>
+    IMPORT_ACTIVITY_EVIDENCE.test(sentence) &&
+    productMatchCount(sentence, productName) >= Math.min(2, terms.length) &&
+    containsTargetCountry(sentence, targetCountry),
+  );
 }
 
 function hasProcurementAndProductEvidence(sourceEvidence: string, productName: string, targetCountry: string): boolean {
-  if (!PROCUREMENT_ACTIVITY_EVIDENCE.test(sourceEvidence)) return false;
-  const normalized = canonicalizeEvidence(sourceEvidence);
   const terms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
-  const productMatches = terms.filter((term) => normalized.includes(term)).length;
-  if (productMatches < Math.min(2, terms.length)) return false;
-  const locationTerms = getTargetCountryAliases(targetCountry).map(canonicalizeEvidence).filter(Boolean);
-  return locationTerms.some((term) => normalized.includes(' ' + term + ' ') || normalized.startsWith(term + ' '));
+  if (terms.length === 0) return false;
+  return getEvidenceSentences(sourceEvidence).some((sentence) =>
+    PROCUREMENT_ACTIVITY_EVIDENCE.test(sentence) &&
+    productMatchCount(sentence, productName) >= Math.min(2, terms.length) &&
+    containsTargetCountry(sentence, targetCountry),
+  );
 }
 export function evaluateBuyerQualification(
   candidate: ClassifiedCandidate,

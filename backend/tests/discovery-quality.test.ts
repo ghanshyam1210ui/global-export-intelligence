@@ -569,6 +569,11 @@ describe('Buyer Discovery Quality Pipeline', () => {
       expect(body.num).toBe(10);
     }
 
+    expect(res.diagnostics.queries).toHaveLength(6);
+    expect(res.diagnostics.queries.reduce((sum, item) => sum + item.rawHits, 0)).toBe(11);
+    expect(res.diagnostics.final.qualified).toBe(2);
+    expect(res.diagnostics.final.excluded).toBe(5);
+
     const geminiArgs = mockGenerateContent.mock.calls[0]?.[0] as { contents: string };
     expect(geminiArgs.contents).toContain('Product Category: Textile & Retail');
 
@@ -638,7 +643,9 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(hasExplicitImportActivityEvidence('Fischer Import GmbH imports cotton tote bags into Germany.', 'cotton tote bags', 'United States', 'Chicago')).toBe(false);
     expect(hasExplicitImportActivityEvidence('Fischer Import GmbH, based in Germany, wholesale supplier of cotton tote bags.', 'cotton tote bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('US Importers directory lists cotton tote bags and suppliers.', 'cotton tote bags', 'United States')).toBe(false);
-    expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago, USA.', 'cotton tote bags', 'United States', 'Chicago')).toBe(true);
+    expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago, USA.', 'cotton tote bags', 'United States')).toBe(true);
+    expect(hasExplicitImportActivityEvidence('A company imports cotton tote bags into Germany. A separate US office serves local customers.', 'cotton tote bags', 'United States')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('A US-based company imports cotton tote bags from India.', 'cotton tote bags', 'United States')).toBe(true);
     expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago.', 'cotton tote bags', 'United States')).toBe(false);
     expect(findPrimaryCountryMismatch('Fischer Import GmbH is headquartered in Germany and imports cotton tote bags.', 'United States')).toBe('Germany');
     expect(findPrimaryCountryMismatch('A US importer buys from Germany and ships to Chicago.', 'United States')).toBeNull();
