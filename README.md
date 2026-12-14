@@ -26,6 +26,10 @@ flowchart LR
 - Discovery product-fit checks accept bounded cotton/canvas/reusable/tote/shopping-bag synonyms while requiring two independent product attributes or categories in the same source sentence; they do not treat generic bag-related content as importer evidence.
 - `frontend/worker.ts` and `wrangler.jsonc`: Cloudflare static asset handler and `/api` reverse proxy.
 - `.github/workflows/ci.yml`: unit, integration, schema, typecheck and build gates.
+- `docs/architecture.md`: service boundaries, routes, ownership and evidence rules.
+- `docs/environment-reference.md`: runtime variables, defaults and provider setup notes (names only).
+- `docs/operations.md`: release, backup, rollback and operational runbook.
+- `docs/client-handover.md`: verified production state, known limitations and acceptance steps.
 
 ## Buyer discovery data model
 
