@@ -16,6 +16,7 @@ import {
   evaluateBuyerQualification,
   findPrimaryCountryMismatch,
   hasExplicitImportActivityEvidence,
+  hasProcurementAndProductEvidence,
   isDataProviderHost,
   isDirectoryHost,
   isLikelyArticleOrCategoryPage,
@@ -1148,7 +1149,6 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     const knownDataProvider = isDataProviderHost(cleanUrl);
 
     // Do not extract emails/phones from directories or data providers to avoid attributing third-party contacts to a buyer
-    const queryDiagnostic = queryDiagnostics[item.queryIndex ?? 0];
     const meta =
       knownDirectory || knownDataProvider
         ? null

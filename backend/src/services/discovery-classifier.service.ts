@@ -353,7 +353,7 @@ export function hasExplicitImportActivityEvidence(sourceEvidence: string, produc
   );
 }
 
-function hasProcurementAndProductEvidence(sourceEvidence: string, productName: string, targetCountry: string): boolean {
+export function hasProcurementAndProductEvidence(sourceEvidence: string, productName: string, targetCountry: string): boolean {
   const terms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
   if (terms.length === 0) return false;
   return getEvidenceSentences(sourceEvidence).some((sentence) =>
