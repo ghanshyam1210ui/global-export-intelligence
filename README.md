@@ -105,7 +105,17 @@ Never run `prisma migrate reset`, `db push`, seed scripts, ad hoc deletes, or de
 
 ### Cloudflare frontend and API proxy
 
-Build from the repository root, check the generated `frontend/dist`, and deploy using `wrangler.jsonc` only with the authorized account. Preserve existing Worker variables and secrets; use `npx wrangler deploy --keep-vars` when appropriate. Verify a frontend route and `/api/health` through the Worker.
+The Worker project is rooted at the repository root (the same directory as `wrangler.jsonc`). Configure the existing Cloudflare Worker named `global-export-intelligence` under **Settings → Build** as follows:
+
+| Setting | Value |
+| --- | --- |
+| Root directory | Repository root (`.` or leave blank) |
+| Build command | `npm run build:worker` |
+| Deploy command | `npm run deploy:worker` |
+
+`build:worker` runs only the Vite frontend build and creates `frontend/dist/`, which is the assets directory referenced by `wrangler.jsonc`. The deploy script pins Wrangler and uses `--keep-vars` so existing dashboard-managed variables and secrets are not replaced by the repository configuration. Do not add account IDs, API tokens, or runtime secrets to the repository.
+
+GitHub CI runs a Wrangler `--dry-run` after the production build; this validates the Worker bundle and static assets without deploying. After saving Cloudflare's Build settings, retry the failed build from Cloudflare's build history or merge a subsequent main-branch commit to trigger a new build. Verify the production homepage and `/api/health` proxy through the Worker, and confirm the deployed commit in Cloudflare build history.
 
 ### Rollback
 
