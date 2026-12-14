@@ -15,5 +15,10 @@
   },
   "vars": {
     "BACKEND_API_ORIGIN": "https://gei-backend-api-production.up.railway.app"
+  },
+  "previews": {
+    "vars": {
+      "GEI_PREVIEW_MODE": "true"
+    }
   }
 }

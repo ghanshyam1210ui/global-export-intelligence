@@ -26,6 +26,10 @@ flowchart LR
 - Discovery product-fit checks accept bounded cotton/canvas/reusable/tote/shopping-bag synonyms while requiring two independent product attributes or categories in the same source sentence; they do not treat generic bag-related content as importer evidence.
 - `frontend/worker.ts` and `wrangler.jsonc`: Cloudflare static asset handler and `/api` reverse proxy.
 - `.github/workflows/ci.yml`: unit, integration, schema, typecheck and build gates.
+- `docs/architecture.md`: service boundaries, routes, ownership and evidence rules.
+- `docs/environment-reference.md`: runtime variables, defaults and provider setup notes (names only).
+- `docs/operations.md`: release, backup, rollback and operational runbook.
+- `docs/client-handover.md`: verified production state, known limitations and acceptance steps.
 
 ## Buyer discovery data model
 
@@ -112,8 +116,13 @@ The Worker project is rooted at the repository root (the same directory as `wran
 | Root directory | Repository root (`.` or leave blank) |
 | Build command | `npm run build:worker` |
 | Deploy command | `npm run deploy:worker` |
+| Preview command | `npx --yes wrangler@4.173.1 preview --config wrangler.jsonc` |
+
+For this Worker, set **Build watch paths** in Cloudflare's Settings → Build so frontend-relevant changes trigger a Worker build without making documentation-only changes trigger one. Include: `frontend/*`, `wrangler.jsonc`, `package.json`, `package-lock.json`. Exclude: `frontend/src/test/*` so test-only changes do not trigger deployment builds (the Vite worker output does not bundle these tests). The wildcard matches nested files. These watch paths are managed by Cloudflare Workers Builds and are not stored in `wrangler.jsonc`; see [Cloudflare Workers build watch paths](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/).
 
 `build:worker` runs only the Vite frontend build and creates `frontend/dist/`, which is the assets directory referenced by `wrangler.jsonc`. The deploy script pins Wrangler and uses `--keep-vars` so existing dashboard-managed variables and secrets are not replaced by the repository configuration. Do not add account IDs, API tokens, or runtime secrets to the repository.
+
+Worker Previews are intentionally API-isolated until a non-production backend exists: `wrangler.jsonc` sets `GEI_PREVIEW_MODE=true` only for previews, and the Worker returns a non-cacheable 503 for `/api` rather than proxying preview traffic to production. This allows static UI review without exposing production records or triggering production writes.
 
 GitHub CI runs a Wrangler `--dry-run` after the production build; this validates the Worker bundle and static assets without deploying. After saving Cloudflare's Build settings, retry the failed build from Cloudflare's build history or merge a subsequent main-branch commit to trigger a new build. Verify the production homepage and `/api/health` proxy through the Worker, and confirm the deployed commit in Cloudflare build history.
 
