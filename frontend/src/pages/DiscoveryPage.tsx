@@ -40,7 +40,7 @@ interface ExcludedCandidate {
   officialWebsite: string | null;
   entityType: string;
   buyerSuitability: string;
-  confidenceScore: number;
+  confidenceScore: number | null;
   exclusionReason: string;
   evidence: string;
 }
@@ -734,7 +734,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                             {item.entityType}
                           </span>
                           <span className="ml-1 text-[11px] text-slate-500">
-                            ({item.confidenceScore}/100)
+                            {item.confidenceScore === null ? 'No AI confidence score' : `(${item.confidenceScore}/100)`}
                           </span>
                         </div>
                         <a href={item.sourceUrl} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">

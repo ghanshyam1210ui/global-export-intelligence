@@ -69,7 +69,7 @@ export interface ExcludedDiscoveryCandidate {
   officialWebsite: string | null;
   entityType: string;
   buyerSuitability: string;
-  confidenceScore: number;
+  confidenceScore: number | null;
   exclusionReason: string;
   evidence: string;
 }
@@ -1546,7 +1546,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
         data: {
           userId: input.userId,
           buyerId: buyer.id,
-          type: 'DISCOVERY',
+          action: 'DISCOVERY',
           description: 'Added from licensed U.S. import shipment evidence (' + shipmentCandidate.matchingShipmentDocuments + ' matching shipment documents).',
         },
       });
