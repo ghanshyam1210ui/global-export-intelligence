@@ -1329,7 +1329,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
             requestedCity: input.targetCity ?? null,
             countryMatchRationale: findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)
               ? `Excluded because source identifies primary location in ${findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)}.`
-              : 'No explicit conflicting primary-country evidence was found. Target-market location is confirmed only where the retrieved excerpt separately contains the requested country or city.',
+              : 'No explicit conflicting primary-country evidence was found. The result passed a same-source-sentence product and target-country evidence check.',
           },
           classification: {
             entityType: classifiedCandidate.entityType,

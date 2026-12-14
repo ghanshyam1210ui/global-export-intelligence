@@ -511,7 +511,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
           JSON.stringify({
             organic: [
               { title: 'Midwest Eco Bags Wholesale', link: 'https://midwestecobags.example/wholesale', snippet: 'Wholesale cotton tote bags.' },
-              { title: 'Great Lakes Promo Distributors', link: 'https://greatlakespromo.example', snippet: 'Distributor importing reusable tote bags for US clients.' },
+              { title: 'Great Lakes Promo Distributors', link: 'https://greatlakespromo.example', snippet: 'US-based distributor purchasing reusable cotton tote bags.' },
               { title: 'Trade Data Provider', link: dataUrl, snippet: 'Customs shipment data.' },
               { title: 'Social Page', link: socialUrl, snippet: 'Social page.' },
             ],
@@ -532,7 +532,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
 
     mockSafeFetchPublicUrl.mockImplementation(async (url: string) => {
       if (url.includes('midwestecobags')) return htmlRes('Midwest Eco Bags Co imports and distributes bulk cotton tote bags.');
-      if (url.includes('greatlakespromo')) return htmlRes('Great Lakes Promo Distributors imports reusable cotton bags for wholesale clients.');
+      if (url.includes('greatlakespromo')) return htmlRes('Great Lakes Promo Distributors purchases reusable cotton tote bags for wholesale distribution in the United States.');
       if (url.includes('jaipurcotton')) return htmlRes('Jaipur Cotton Exports is a leading manufacturer and exporter.');
       if (url.includes('weakevidence')) return htmlRes('Weak Evidence Trading general page.');
       return htmlRes('Page');
@@ -543,7 +543,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
         results: [
           { index: 0, companyName: 'Midwest Eco Bags Co', officialWebsite: 'https://midwestecobags.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 88, evidence: 'Imports bulk cotton tote bags into Chicago.', publicInfo: ['Chicago'], missingInfo: [], isGenericOrArticlePage: false },
           { index: 1, companyName: 'Jaipur Cotton Exports', officialWebsite: 'https://jaipurcotton.example', entityType: 'MANUFACTURER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 90, evidence: 'Manufacturer and exporter with no buying evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
-          { index: 2, companyName: 'Great Lakes Promo Distributors', officialWebsite: 'https://greatlakespromo.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'BUYER', confidenceScore: 84, evidence: 'Distributor importing reusable cotton tote bags for US wholesale clients.', publicInfo: ['USA'], missingInfo: [], isGenericOrArticlePage: false },
+          { index: 2, companyName: 'Great Lakes Promo Distributors', officialWebsite: 'https://greatlakespromo.example', entityType: 'DISTRIBUTOR', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 84, evidence: 'Distributor purchasing reusable cotton tote bags for United States wholesale distribution.', publicInfo: ['USA'], missingInfo: ['Import activity'], isGenericOrArticlePage: false },
           { index: 3, companyName: 'Weak Evidence Trading', officialWebsite: 'https://weakevidence.example', entityType: 'IMPORTER', buyerSuitability: 'POTENTIAL_BUYER', confidenceScore: 55, evidence: 'Insufficient evidence.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
           { index: 4, companyName: 'TradeData', officialWebsite: null, entityType: 'DATA_PROVIDER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: 97, evidence: 'Trade data provider.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false },
         ],
@@ -570,15 +570,17 @@ describe('Buyer Discovery Quality Pipeline', () => {
     }
 
     expect(res.diagnostics.queries).toHaveLength(6);
-    expect(res.diagnostics.queries.reduce((sum, item) => sum + item.rawHits, 0)).toBe(11);
-    expect(res.diagnostics.final.qualified).toBe(2);
+    expect(res.diagnostics.queries.reduce((sum, item) => sum + item.rawHits, 0)).toBe(14);
+    expect(res.diagnostics.final.qualified).toBe(1);
+    expect(res.diagnostics.final.potential).toBe(1);
     expect(res.diagnostics.final.excluded).toBe(5);
 
     const geminiArgs = mockGenerateContent.mock.calls[0]?.[0] as { contents: string };
     expect(geminiArgs.contents).toContain('Product Category: Textile & Retail');
 
     expect(res.counts.rawSearchResults).toBe(7);
-    expect(res.qualifiedBuyers).toHaveLength(2);
+    expect(res.qualifiedBuyers).toHaveLength(1);
+    expect(res.potentialBuyers).toHaveLength(1);
     expect(res.buyers.map((b) => b.companyName)).toEqual(['Midwest Eco Bags Co', 'Great Lakes Promo Distributors']);
     expect(res.excludedCandidates).toHaveLength(5);
     expect(res.excludedCandidates.some((e) => e.confidenceScore === 55)).toBe(true);
