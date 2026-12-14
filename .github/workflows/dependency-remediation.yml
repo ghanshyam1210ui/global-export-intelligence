@@ -27,8 +27,7 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Pin patched compatible Vitest 4 releases
         run: |
-          npm install --ignore-scripts --workspace=frontend --save-dev vitest@4.1.12
-          npm install --ignore-scripts --workspace=backend --save-dev vitest@4.1.12 @vitest/coverage-v8@4.1.12
+          npm install --ignore-scripts --save-dev --workspace=frontend --workspace=backend vitest@4.1.12 @vitest/coverage-v8@4.1.12
       - name: Commit dependency manifest and lockfile changes
         shell: bash
         env:
