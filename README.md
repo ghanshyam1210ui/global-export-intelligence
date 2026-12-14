@@ -117,7 +117,7 @@ The Worker project is rooted at the repository root (the same directory as `wran
 | Build command | `npm run build:worker` |
 | Deploy command | `npm run deploy:worker` |
 
-For this Worker, set **Build watch paths** in Cloudflare's Settings → Build so frontend-relevant changes trigger a Worker build without making documentation-only changes trigger one. Include: `frontend/*`, `wrangler.jsonc`, `package.json`, `package-lock.json`. Leave Exclude paths empty. The wildcard matches nested files. These watch paths are managed by Cloudflare Workers Builds and are not stored in `wrangler.jsonc`; see [Cloudflare Workers build watch paths](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/).
+For this Worker, set **Build watch paths** in Cloudflare's Settings → Build so frontend-relevant changes trigger a Worker build without making documentation-only changes trigger one. Include: `frontend/*`, `wrangler.jsonc`, `package.json`, `package-lock.json`. Exclude: `frontend/src/test/*` so test-only changes do not trigger deployment builds (the Vite worker output does not bundle these tests). The wildcard matches nested files. These watch paths are managed by Cloudflare Workers Builds and are not stored in `wrangler.jsonc`; see [Cloudflare Workers build watch paths](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/).
 
 `build:worker` runs only the Vite frontend build and creates `frontend/dist/`, which is the assets directory referenced by `wrangler.jsonc`. The deploy script pins Wrangler and uses `--keep-vars` so existing dashboard-managed variables and secrets are not replaced by the repository configuration. Do not add account IDs, API tokens, or runtime secrets to the repository.
 
