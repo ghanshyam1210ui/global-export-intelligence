@@ -1,23 +1,23 @@
 name: GEI Backend Dependency Lockfile Update
 
 on:
-  push:
-    branches:
-      - security/backend-production-dependency-fixes
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: write
 
 jobs:
   update-lockfile:
-    if: github.ref == 'refs/heads/security/backend-production-dependency-fixes'
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'security/backend-production-dependency-fixes'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout remediation branch
         uses: actions/checkout@v4
         with:
-          ref: security/backend-production-dependency-fixes
+          ref: ${{ github.event.pull_request.head.ref }}
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -26,9 +26,9 @@ jobs:
         run: npm install --global npm@11.6.2
       - name: Update lockfile from reviewed manifests and overrides
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Verify direct workspace package versions
+      - name: Verify patched package versions
         run: |
-          node -e "const l=require('./package-lock.json'); for (const p of ['@google/genai','csv-parse','googleapis','zod','cheerio','multer','deepmerge-ts','effect','unzipper','uuid','glob','rimraf','archiver','archiver-utils','zip-stream']) { const x=l.packages['node_modules/'+p]; console.log(p, x?.version ?? 'not resolved'); }"
+          node -e "const l=require('./package-lock.json'); for (const p of ['@google/genai','csv-parse','googleapis','zod','cheerio','multer','deepmerge-ts','effect','unzipper','uuid','glob','rimraf','archiver','archiver-utils','zip-stream','tmp']) { const x=l.packages['node_modules/'+p]; console.log(p, x?.version ?? 'not resolved'); }"
       - name: Commit updated lockfile
         run: |
           git config user.name "github-actions[bot]"
