@@ -14,6 +14,8 @@ import { safeFetchPublicUrl } from '../utils/safe-fetch.js';
 import {
   classifySearchCandidatesBatch,
   evaluateBuyerQualification,
+  findPrimaryCountryMismatch,
+  hasExplicitImportActivityEvidence,
   isDataProviderHost,
   isDirectoryHost,
   isLikelyArticleOrCategoryPage,
@@ -80,6 +82,7 @@ interface SearchResultItem {
   title: string;
   url: string;
   snippet: string;
+  queryIndex?: number;
 }
 
 export interface SearchGeoOptions {
@@ -951,22 +954,49 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   let providerUsed = activeProvider.name;
   let errorMessage: string | null = null;
   let hadSuccessfulQuery = false;
+  const queryDiagnostics = queries.map((query) => ({
+    query,
+    provider: activeProvider.name,
+    rawHits: 0,
+    uniqueDomains: 0,
+    fetchAttempts: 0,
+    fetchSuccesses: 0,
+    fetchFailures: 0,
+    parseSuccesses: 0,
+    fetchStatuses: {} as Record<string, number>,
+    exclusionReasons: {} as Record<string, number>,
+    candidateTypes: {} as Record<string, number>,
+    importerEvidenceHits: 0,
+    countryMismatches: 0,
+    aiFailures: 0,
+    duplicateUrls: 0,
+    duplicateDomains: 0,
+    qualifiedImportersOrBuyers: 0,
+    potentialBuyingProspects: 0,
+    rfqOpportunities: 0,
+  }));
 
   for (let i = 0; i < queries.length; i++) {
     const q = queries[i];
     try {
       const batchResults = await activeProvider.search(q, limit, geo);
-      searchResultBatches.push(batchResults);
+      queryDiagnostics[i].rawHits = batchResults.length;
+      queryDiagnostics[i].uniqueDomains = new Set(batchResults.map((item) => extractDomain(item.url)).filter(Boolean)).size;
+      searchResultBatches.push(batchResults.map((item) => ({ ...item, queryIndex: i })));
       hadSuccessfulQuery = true;
       errorMessage = null;
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Discovery search failed';
+      queryDiagnostics[i].fetchStatuses.SEARCH_ERROR = (queryDiagnostics[i].fetchStatuses.SEARCH_ERROR ?? 0) + 1;
       logger.warn({ err: errMsg, provider: activeProvider.name, queryIndex: i }, 'Discovery search query failed');
       if (i === 0 && activeProvider.name !== 'web_discovery') {
         try {
           const fallback = new PublicWebDiscoveryProvider();
           const fallbackResults = await fallback.search(q, limit, geo);
-          searchResultBatches.push(fallbackResults);
+          queryDiagnostics[i].provider = fallback.name;
+          queryDiagnostics[i].rawHits = fallbackResults.length;
+          queryDiagnostics[i].uniqueDomains = new Set(fallbackResults.map((item) => extractDomain(item.url)).filter(Boolean)).size;
+          searchResultBatches.push(fallbackResults.map((item) => ({ ...item, queryIndex: i })));
           providerUsed = fallback.name;
           hadSuccessfulQuery = true;
           errorMessage = null;
@@ -998,11 +1028,12 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   for (const item of rawSearchResults) {
     const cleanUrl = normalizeWebsiteUrl(item.url);
     const domain = extractDomain(item.url);
-    if (!cleanUrl || !domain) continue;
-    if (seenUrls.has(cleanUrl)) continue;
+    const queryDiagnostic = queryDiagnostics[item.queryIndex ?? 0];
+    if (!cleanUrl || !domain) { queryDiagnostic.fetchStatuses.INVALID_RESULT = (queryDiagnostic.fetchStatuses.INVALID_RESULT ?? 0) + 1; continue; }
+    if (seenUrls.has(cleanUrl)) { queryDiagnostic.duplicateUrls++; continue; }
     // A directory can host many different buyer-listing pages; do not collapse
     // every path on that host into a single search result.
-    if (!isDirectoryHost(item.url) && seenDomains.has(domain)) continue;
+    if (!isDirectoryHost(item.url) && seenDomains.has(domain)) { queryDiagnostic.duplicateDomains++; continue; }
     seenUrls.add(cleanUrl);
     if (!isDirectoryHost(item.url)) seenDomains.add(domain);
     searchResults.push(item);
@@ -1108,10 +1139,20 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     const knownDataProvider = isDataProviderHost(cleanUrl);
 
     // Do not extract emails/phones from directories or data providers to avoid attributing third-party contacts to a buyer
+    const queryDiagnostic = queryDiagnostics[item.queryIndex ?? 0];
     const meta =
       knownDirectory || knownDataProvider
         ? null
         : await extractCompanyMetadataFromUrl(cleanUrl);
+    if (!knownDirectory && !knownDataProvider) {
+      queryDiagnostic.fetchAttempts++;
+      const status = meta?.httpStatus === null || meta?.httpStatus === undefined ? (meta?.error ? 'ERROR' : 'NO_RESPONSE') : String(meta.httpStatus);
+      queryDiagnostic.fetchStatuses[status] = (queryDiagnostic.fetchStatuses[status] ?? 0) + 1;
+      if (meta?.httpStatus !== null && meta?.httpStatus !== undefined && meta.httpStatus >= 200 && meta.httpStatus < 300) {
+        queryDiagnostic.fetchSuccesses++;
+        if (meta.pageTextExcerpt && meta.pageTextExcerpt.length >= 100) queryDiagnostic.parseSuccesses++;
+      } else queryDiagnostic.fetchFailures++;
+    }
 
     const index = candidatesToClassify.length;
     candidatesToClassify.push({
@@ -1172,14 +1213,22 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       entry.meta?.pageTextExcerpt,
     ].filter(Boolean).join(' ');
 
+    const queryDiagnostic = queryDiagnostics[entry.item.queryIndex ?? 0];
+    if (hasExplicitImportActivityEvidence(sourceEvidence, input.productName, input.targetCountry, input.targetCity)) queryDiagnostic.importerEvidenceHits++;
+    if (findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)) queryDiagnostic.countryMismatches++;
+    queryDiagnostic.candidateTypes[classifiedCandidate.entityType] = (queryDiagnostic.candidateTypes[classifiedCandidate.entityType] ?? 0) + 1;
     const decision = evaluateBuyerQualification(
       classifiedCandidate,
       env.DISCOVERY_MIN_CONFIDENCE_SCORE,
       input.buyerType ?? 'IMPORTER',
       input.productName,
       sourceEvidence,
+      input.targetCountry,
+      input.targetCity,
     );
     if (!decision.qualified || !classifiedCandidate.companyName) {
+      const exclusionKey = (decision.exclusionReason ?? 'Excluded by buyer qualification rules').split(':')[0] ?? 'Other';
+      queryDiagnostic.exclusionReasons[exclusionKey] = (queryDiagnostic.exclusionReasons[exclusionKey] ?? 0) + 1;
       excludedCandidates.push({
         title: entry.item.title,
         companyName: classifiedCandidate.companyName,
@@ -1223,6 +1272,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     });
 
     if (dup) {
+      queryDiagnostic.exclusionReasons.DATABASE_DUPLICATE = (queryDiagnostic.exclusionReasons.DATABASE_DUPLICATE ?? 0) + 1;
+      queryDiagnostic.duplicateUrls += 0;
       duplicatesCount++;
       await prisma.buyerCRM.upsert({
         where: { userId_buyerId: { userId: input.userId, buyerId: dup.id } },
@@ -1292,9 +1343,20 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     };
     if (itemPayload.reviewStatus === 'POTENTIAL_BUYER_REVIEW') {
       potentialBuyers.push(itemPayload);
+      queryDiagnostic.potentialBuyingProspects++;
     } else {
       qualifiedBuyers.push(itemPayload);
+      queryDiagnostic.qualifiedImportersOrBuyers++;
     }
+  }
+
+  for (const failure of classificationFailures) {
+    const matched = candidatesToClassify.find((entry) => entry.item.url === failure.sourceUrl);
+    if (matched) queryDiagnostics[matched.item.queryIndex ?? 0].aiFailures++;
+  }
+  for (const [index, batch] of searchResultBatches.entries()) {
+    const queryIndex = index < queryDiagnostics.length ? index : 0;
+    queryDiagnostics[queryIndex].rfqOpportunities += 0;
   }
 
   const finalStatus =
@@ -1345,10 +1407,29 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     });
   }
 
+  const discoveryDiagnostics = {
+    provider: providerUsed,
+    queries: queryDiagnostics,
+    rawHits: queryDiagnostics.reduce((sum, item) => sum + item.rawHits, 0),
+    uniqueSearchUrls: searchResults.length,
+    uniqueCompanyDomains: new Set(finalSearchResults.map((item) => extractDomain(item.url)).filter(Boolean)).size,
+    fetchedPages: queryDiagnostics.reduce((sum, item) => sum + item.fetchAttempts, 0),
+    fetchSuccesses: queryDiagnostics.reduce((sum, item) => sum + item.fetchSuccesses, 0),
+    fetchFailures: queryDiagnostics.reduce((sum, item) => sum + item.fetchFailures, 0),
+    parseSuccesses: queryDiagnostics.reduce((sum, item) => sum + item.parseSuccesses, 0),
+    importerEvidenceHits: queryDiagnostics.reduce((sum, item) => sum + item.importerEvidenceHits, 0),
+    countryMismatches: queryDiagnostics.reduce((sum, item) => sum + item.countryMismatches, 0),
+    classificationFailures: classificationFailures.length,
+    duplicateSearchUrls: queryDiagnostics.reduce((sum, item) => sum + item.duplicateUrls, 0),
+    duplicateDomains: queryDiagnostics.reduce((sum, item) => sum + item.duplicateDomains, 0),
+    databaseDuplicates: duplicatesCount,
+    final: { qualified: qualifiedBuyers.length, potential: potentialBuyers.length, rfqs: directoryBuyerLeads.length, excluded: excludedCandidates.length },
+  };
   logger.info(
     {
       provider: providerUsed,
       queryCount: queries.length,
+      discoveryDiagnostics,
       organicResultCount: rawSearchResults.length,
       uniqueResultCount: searchResults.length,
       companyPageCount: finalSearchResults.length,
@@ -1372,6 +1453,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     directoryBuyerLeads,
     classificationFailures,
     duplicatesCount,
+    diagnostics: discoveryDiagnostics,
     counts: {
       rawSearchResults: searchResults.length + directoryBuyerLeads.length,
       qualifiedNewBuyers: qualifiedBuyers.length,

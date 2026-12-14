@@ -69,7 +69,7 @@ import {
   resolveOfficialWebsite,
   runBuyerDiscovery,
 } from '../src/services/discovery.service.js';
-import { classifySearchCandidatesBatch } from '../src/services/discovery-classifier.service.js';
+import { classifySearchCandidatesBatch, evaluateBuyerQualification, findPrimaryCountryMismatch, hasExplicitImportActivityEvidence } from '../src/services/discovery-classifier.service.js';
 
 function htmlRes(text: string, status = 200): Response {
   return new Response(text, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -97,8 +97,8 @@ describe('Buyer Discovery Quality Pipeline', () => {
       new Response(
         JSON.stringify({
           organic: [
-            { title: 'Nordic Spice Importers GmbH', link: 'https://nordicspice.example', snippet: 'Imports bulk turmeric into Hamburg.' },
-            { title: 'Alpine Food Distributors AG', link: 'https://alpinefoods.example', snippet: 'Wholesale distributor sourcing bulk spices.' },
+            { title: 'Nordic Spice Importers GmbH', link: 'https://nordicspice.example', snippet: 'Imports bulk turmeric into Germany.' },
+            { title: 'Alpine Food Distributors AG', link: 'https://alpinefoods.example', snippet: 'Wholesale distributor purchasing bulk turmeric for German buyers.' },
             { title: 'India Turmeric Export Factory', link: 'https://indiaspicefactory.example', snippet: 'Manufacturer and exporter of turmeric.' },
             { title: 'Turmeric Suppliers Directory', link: 'https://b2bdir.example/turmeric', snippet: 'B2B suppliers directory.' },
             { title: 'Germany Import Data Provider', link: 'https://tradedata.example/turmeric', snippet: 'Download shipment customs data.' },
@@ -110,8 +110,8 @@ describe('Buyer Discovery Quality Pipeline', () => {
     );
 
     mockSafeFetchPublicUrl.mockImplementation(async (url: string) => {
-      if (url.includes('nordicspice')) return htmlRes('Nordic Spice Importers GmbH imports bulk spices.');
-      if (url.includes('alpinefoods')) return htmlRes('Alpine Food Distributors AG imports bulk culinary spices for wholesale distribution. Contact buy@alpinefoods.example');
+      if (url.includes('nordicspice')) return htmlRes('Nordic Spice Importers GmbH imports bulk turmeric into Germany.');
+      if (url.includes('alpinefoods')) return htmlRes('Alpine Food Distributors AG purchases bulk turmeric for German wholesale distribution. Contact buy@alpinefoods.example');
       return htmlRes('Page content');
     });
 
@@ -210,13 +210,13 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(result.potentialBuyers).toHaveLength(0);
     expect(result.excludedCandidates).toHaveLength(2);
     expect(result.excludedCandidates.map((item) => item.companyName)).toEqual(['Nordstrom', 'Michaels']);
-    expect(result.excludedCandidates.every((item) => item.exclusionReason.includes('explicit evidence of import activity'))).toBe(true);
+    expect(result.excludedCandidates.every((item) => item.exclusionReason.includes('source-backed import evidence'))).toBe(true);
     expect(mockBuyerCreate).not.toHaveBeenCalled();
   });
 
   it('skips duplicate buyers and links existing buyer to caller BuyerCRM', async () => {
-    fetchSpy.mockResolvedValue(new Response(JSON.stringify({ organic: [{ title: 'Nordic Spice', link: 'https://nordicspice.example', snippet: 'Importer' }] }), { status: 200 }));
-    mockSafeFetchPublicUrl.mockResolvedValue(htmlRes('Nordic Spice Importer'));
+    fetchSpy.mockResolvedValue(new Response(JSON.stringify({ organic: [{ title: 'Nordic Spice', link: 'https://nordicspice.example', snippet: 'Imports bulk turmeric into Germany.' }] }), { status: 200 }));
+    mockSafeFetchPublicUrl.mockResolvedValue(htmlRes('Nordic Spice imports bulk turmeric into Germany.'));
     mockGenerateContent.mockResolvedValue({
       text: JSON.stringify({
         results: [{ index: 0, companyName: 'Nordic Spice Importers GmbH', officialWebsite: 'https://nordicspice.example', entityType: 'IMPORTER', buyerSuitability: 'BUYER', confidenceScore: 90, evidence: 'Importer.', publicInfo: [], missingInfo: [], isGenericOrArticlePage: false }],
@@ -633,5 +633,30 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(failed.search.status).toBe('FAILED');
     expect(failed.errorMessage).toContain('Serper API error: HTTP 503');
     expect(failed.buyers).toHaveLength(0);
+  });
+  it('requires source-backed import, product and destination evidence for an importer', () => {
+    expect(hasExplicitImportActivityEvidence('Fischer Import GmbH imports cotton tote bags into Germany.', 'cotton tote bags', 'United States', 'Chicago')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago, USA.', 'cotton tote bags', 'United States', 'Chicago')).toBe(true);
+    expect(findPrimaryCountryMismatch('Fischer Import GmbH is headquartered in Germany and imports cotton tote bags.', 'United States')).toBe('Germany');
+    expect(findPrimaryCountryMismatch('A US importer buys from Germany and ships to Chicago.', 'United States')).toBeNull();
+  });
+
+  it('keeps a wholesaler with retrieved product-specific purchasing evidence as a prospect, not a verified importer', () => {
+    const candidate = {
+      companyName: 'Chicago Bag Wholesale',
+      officialWebsite: 'https://chicagobagwholesale.example',
+      entityType: 'WHOLESALER' as const,
+      buyerSuitability: 'POTENTIAL_BUYER' as const,
+      confidenceScore: 78,
+      evidence: 'Purchases cotton tote bags for wholesale distribution.',
+      publicInfo: [],
+      missingInfo: ['Import records'],
+      sourceUrl: 'https://chicagobagwholesale.example',
+      isGenericOrArticlePage: false,
+    };
+    const decision = evaluateBuyerQualification(candidate, 60, 'IMPORTER', 'cotton tote bags', 'Chicago Bag Wholesale purchases cotton tote bags from suppliers.', 'United States', 'Chicago');
+    expect(decision.qualified).toBe(true);
+    expect(decision.statusCategory).toBe('POTENTIAL_BUYER_REVIEW');
+    expect(decision.mappedBuyerType).toBe('WHOLESALER');
   });
 });
