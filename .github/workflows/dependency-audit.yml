@@ -1,0 +1,73 @@
+name: GEI Dependency Audit
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Report exact npm advisories
+        shell: bash
+        run: |
+          set +e
+          npm audit --json > npm-audit.json
+          audit_exit=$?
+          set -e
+          node <<'NODE'
+          const fs = require('node:fs');
+          const report = JSON.parse(fs.readFileSync('npm-audit.json', 'utf8'));
+          const totals = report.metadata?.vulnerabilities ?? {};
+          console.log('npm audit severity totals:', JSON.stringify(totals));
+          const vulnerabilities = Object.entries(report.vulnerabilities ?? {});
+          if (vulnerabilities.length === 0) {
+            console.log('No vulnerable packages reported by npm audit.');
+          }
+          for (const [name, item] of vulnerabilities) {
+            console.log(JSON.stringify({
+              package: name,
+              severity: item.severity,
+              direct: item.isDirect,
+              vulnerableRange: item.range,
+              nodes: item.nodes,
+              fixAvailable: item.fixAvailable,
+              advisories: (item.via ?? []).map((entry) => typeof entry === 'string'
+                ? { dependency: entry }
+                : {
+                    source: entry.source,
+                    name: entry.name,
+                    title: entry.title,
+                    severity: entry.severity,
+                    range: entry.range,
+                    url: entry.url,
+                    cwe: entry.cwe,
+                    cvss: entry.cvss
+                  })
+            }, null, 2));
+          }
+          NODE
+          echo "npm audit exit code: ${audit_exit} (reporting job preserves the full JSON artifact for review)."
+      - name: Upload full npm audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gei-npm-audit-report
+          path: npm-audit.json
+          if-no-files-found: ignore
+          retention-days: 14
