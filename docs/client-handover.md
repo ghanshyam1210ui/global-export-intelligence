@@ -35,14 +35,15 @@
 - Railway reports exact main commit deployed and settled successfully; all three production services are online.
 - Runtime migration/startup/worker logs were reviewed.
 - PostgreSQL and Redis service audits were performed. No critical database finding was reported.
-- The public health route now has unit tests for the combined database+Redis condition.
+- The public health route has tests for the combined database+Redis condition.
+- PR #12 CI run #52 passed the added zero-evidence discovery state and Worker proxy tests, as well as isolated Postgres/Redis integration, Wrangler dry-run and Docker build.
 
 ## Not yet accepted as client-ready
 
 The following are explicit outstanding acceptance tests and are not represented as completed:
 
 1. **Live browser/Worker smoke tests:** a direct HTTP/browser fetch of the homepage and proxied `/api/health` could not be completed from the connected execution environment. Cloudflare's latest recorded build check failed (despite an earlier successful build check); neither check proves that the public hostname, SPA route loading, or Worker proxy works end to end.
-2. **Cloudflare release status:** resolve the latest failed build `74ae18a9-f106-4165-abb4-670c13a7cda2` in the Worker dashboard, check whether the earlier successful build is still the active production version, and verify a live homepage plus `/api/health` proxy request. The access needed for programmatic build/log inspection is a user-scoped token with Workers Builds Configuration Edit and (for Worker tag lookup) Workers Scripts Read.
+2. **Cloudflare release status:** resolve the failed main build `74ae18a9-f106-4165-abb4-670c13a7cda2` and failed PR preview build `edfeb011-abcf-4204-b9ce-124d9bdded61` in the Worker dashboard. PR comments reference two distinct Cloudflare account contexts for a Worker with the same name; confirm which account owns the production `workers.dev` hostname before changing either configuration. Programmatic build/log inspection requires a user-scoped token with Workers Builds Configuration Edit and (for Worker tag lookup) Workers Scripts Read.
 3. **Authenticated workflows:** there is no authenticated GEI browser session available in this task. Login, role enforcement, Dashboard, Discovery, Buyer DB, CRM, Integrations, Reports, Downloads and user-to-user data isolation still require a real signed-in browser session and controlled test accounts.
 4. **Live discovery acceptance:** no new production search was launched. The target acceptance query is Indian Cotton Tote Bags / Textile & Retail / United States / Chicago / IMPORTER. Such a search writes discovery history and may add properly qualified records; it was not run without the authenticated session. Preserve the strict import-evidence gate.
 5. **Licensed shipment data:** ImportYeti is optional and disabled. Production variable inventory did not include ImportYeti key/enablement names. An authorized paid account, accepted terms and credits are required before it can be enabled.
@@ -52,7 +53,7 @@ The following are explicit outstanding acceptance tests and are not represented 
 
 ## Safe next acceptance sequence
 
-1. Main CI run #45 and PR #12 CI run #46 have both completed successfully; confirm the exact PR and main SHAs before merging.
+1. Main CI run #45 and the latest PR #12 CI run #52 have both completed successfully. PR #12 remains open because its Cloudflare preview check failed.
 2. Open the Cloudflare Worker build history, resolve the newest failed build, confirm the actual active production version and hostname. The repository build scripts are ready; the Worker root directory is the repository root, build command is `npm run build:worker`, and deploy command is `npm run deploy:worker`. Also set Cloudflare **Build watch paths** (dashboard-only setting): Include `frontend/*`, `wrangler.jsonc`, `package.json`, `package-lock.json`; leave Exclude empty. This prevents docs-only commits from invoking Worker builds; it does not fix a failed build caused by an invalid command or other Cloudflare configuration.
 3. With an authorized browser/PC session, verify the homepage, `/discovery`, authentication, dashboard and proxied `/api/health`.
 4. Use dedicated non-production test users to verify ADMIN/MEMBER/VIEWER permissions and shared Buyer vs private CRM/report ownership.
