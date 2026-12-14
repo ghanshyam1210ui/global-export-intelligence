@@ -41,18 +41,18 @@
 
 The following are explicit outstanding acceptance tests and are not represented as completed:
 
-1. **Live browser/Worker smoke tests:** a direct HTTP/browser fetch of the homepage and proxied `/api/health` could not be completed from the connected execution environment. Cloudflare's production build check passed, but this does not prove that the public hostname, SPA route loading, or Worker proxy works end to end.
+1. **Live browser/Worker smoke tests:** a direct HTTP/browser fetch of the homepage and proxied `/api/health` could not be completed from the connected execution environment. Cloudflare's latest recorded build check failed (despite an earlier successful build check); neither check proves that the public hostname, SPA route loading, or Worker proxy works end to end.
 2. **Cloudflare release status:** resolve the latest failed build `74ae18a9-f106-4165-abb4-670c13a7cda2` in the Worker dashboard, check whether the earlier successful build is still the active production version, and verify a live homepage plus `/api/health` proxy request.
 3. **Authenticated workflows:** there is no authenticated GEI browser session available in this task. Login, role enforcement, Dashboard, Discovery, Buyer DB, CRM, Integrations, Reports, Downloads and user-to-user data isolation still require a real signed-in browser session and controlled test accounts.
 4. **Live discovery acceptance:** no new production search was launched. The target acceptance query is Indian Cotton Tote Bags / Textile & Retail / United States / Chicago / IMPORTER. Such a search writes discovery history and may add properly qualified records; it was not run without the authenticated session. Preserve the strict import-evidence gate.
 5. **Licensed shipment data:** ImportYeti is optional and disabled. Production variable inventory did not include ImportYeti key/enablement names. An authorized paid account, accepted terms and credits are required before it can be enabled.
-5. **Gemini/Gmail/Serper:** variable names were present for Gemini, OAuth and Serper, but no authenticated provider request or OAuth flow was completed. Variable presence alone does not establish connectivity, quota, authorization or deliverability. Do not send email during validation.
+6. **Gemini/Gmail/Serper:** variable names were present for Gemini, OAuth and Serper, but no authenticated provider request or OAuth flow was completed. Variable presence alone does not establish connectivity, quota, authorization or deliverability. Do not send email during validation.
 7. **Backups:** Railway reports no configured scheduled volume backups and no existing volume backups for the backend, Redis or PostgreSQL. PostgreSQL point-in-time recovery is off. Configure a backup policy through the account plan/dashboard before the production acceptance sign-off; backup policy changes and fees require owner awareness.
 8. **PC access:** the current session has no local computer/desktop permission or local Mac filesystem tool. It cannot grant macOS permissions, inspect the user's local clone or operate the browser on the user's behalf.
 
 ## Safe next acceptance sequence
 
-1. Check the final status of GitHub main CI run #45 and confirm the completed Docker image build.
+1. Main CI run #45 and PR #12 CI run #46 have both completed successfully; confirm the exact PR and main SHAs before merging.
 2. Open the Cloudflare Worker build history, resolve the newest failed build, confirm the actual active production version and hostname. The repository build scripts are ready; the Worker root directory is the repository root, build command is `npm run build:worker`, and deploy command is `npm run deploy:worker`.
 3. With an authorized browser/PC session, verify the homepage, `/discovery`, authentication, dashboard and proxied `/api/health`.
 4. Use dedicated non-production test users to verify ADMIN/MEMBER/VIEWER permissions and shared Buyer vs private CRM/report ownership.
@@ -76,4 +76,4 @@ The following are explicit outstanding acceptance tests and are not represented 
 - Backend health: https://gei-backend-api-production.up.railway.app/api/health
 - Railway observability: https://railway.com/project/0c176d68-87b2-497d-a984-fd7c15b3ac53/observability?environmentId=f8ea7fbc-6ed9-4cf6-bfd5-a1036d60a4bb
 
-**Release decision:** backend deployment and Cloudflare production build check are successful, but full client acceptance remains open until the live authenticated smoke tests and backup/provider checks above pass.
+**Release decision:** backend deployment and GitHub CI are successful, but Cloudflare build status is unresolved and full client acceptance remains open until live authenticated smoke tests and backup/provider checks above pass.
