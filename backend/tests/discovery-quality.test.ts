@@ -111,7 +111,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
 
     mockSafeFetchPublicUrl.mockImplementation(async (url: string) => {
       if (url.includes('nordicspice')) return htmlRes('Nordic Spice Importers GmbH imports bulk turmeric into Germany.');
-      if (url.includes('alpinefoods')) return htmlRes('Alpine Food Distributors AG purchases bulk turmeric for German wholesale distribution. Contact buy@alpinefoods.example');
+      if (url.includes('alpinefoods')) return htmlRes('Alpine Food Distributors AG purchases bulk turmeric for wholesale distribution in Germany. Contact buy@alpinefoods.example');
       return htmlRes('Page content');
     });
 
@@ -636,6 +636,8 @@ describe('Buyer Discovery Quality Pipeline', () => {
   });
   it('requires source-backed import, product and destination evidence for an importer', () => {
     expect(hasExplicitImportActivityEvidence('Fischer Import GmbH imports cotton tote bags into Germany.', 'cotton tote bags', 'United States', 'Chicago')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('Fischer Import GmbH, based in Germany, wholesale supplier of cotton tote bags.', 'cotton tote bags', 'United States')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('US Importers directory lists cotton tote bags and suppliers.', 'cotton tote bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago, USA.', 'cotton tote bags', 'United States', 'Chicago')).toBe(true);
     expect(findPrimaryCountryMismatch('Fischer Import GmbH is headquartered in Germany and imports cotton tote bags.', 'United States')).toBe('Germany');
     expect(findPrimaryCountryMismatch('A US importer buys from Germany and ships to Chicago.', 'United States')).toBeNull();
@@ -654,7 +656,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
       sourceUrl: 'https://chicagobagwholesale.example',
       isGenericOrArticlePage: false,
     };
-    const decision = evaluateBuyerQualification(candidate, 60, 'IMPORTER', 'cotton tote bags', 'Chicago Bag Wholesale purchases cotton tote bags from suppliers.', 'United States', 'Chicago');
+    const decision = evaluateBuyerQualification(candidate, 60, 'IMPORTER', 'cotton tote bags', 'Chicago Bag Wholesale in Chicago, United States purchases cotton tote bags from suppliers.', 'United States', 'Chicago');
     expect(decision.qualified).toBe(true);
     expect(decision.statusCategory).toBe('POTENTIAL_BUYER_REVIEW');
     expect(decision.mappedBuyerType).toBe('WHOLESALER');

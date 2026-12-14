@@ -277,7 +277,7 @@ export function mapEntityToBuyerType(
   }
 }
 
-const IMPORT_ACTIVITY_EVIDENCE = /\b(?:import|imports|imported|importing|importation)\b/i;
+const IMPORT_ACTIVITY_EVIDENCE = /\b(?:imports|imported|importing|import\s+(?:into|to|from|of)|import\s+activity|import\s+shipments|import\s+records|importer\s+of|importers\s+of|customs\s+records|bill\s+of\s+lading)\b/i;
 const PROCUREMENT_ACTIVITY_EVIDENCE = /\b(?:buy|buys|buying|purchase|purchases|purchasing|procurement|sourcing|source|supplier onboarding|vendor registration|rfq|request for quote|category buyer|merchandising|stockist|wholesale buyer|seeking suppliers|looking for suppliers|tender)\b/i;
 
 const PRIMARY_LOCATION_COUNTRIES: Record<string, { label: string; aliases: string[] }> = {
@@ -323,16 +323,20 @@ export function hasExplicitImportActivityEvidence(sourceEvidence: string, produc
   const normalized = canonicalizeEvidence(sourceEvidence);
   if (!IMPORT_ACTIVITY_EVIDENCE.test(sourceEvidence)) return false;
   const productTerms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
-  if (!productTerms.some((term) => normalized.includes(term))) return false;
+  const productMatches = productTerms.filter((term) => normalized.includes(term)).length;
+  if (productMatches < Math.min(2, productTerms.length)) return false;
   const destinationTerms = [...getTargetCountryAliases(targetCountry), ...(targetCity?.trim() ? [targetCity] : [])].map(canonicalizeEvidence).filter(Boolean);
-  return destinationTerms.some((term) => normalized.includes(term));
+  return destinationTerms.some((term) => normalized.includes(' ' + term + ' ') || normalized.startsWith(term + ' '));
 }
 
-function hasProcurementAndProductEvidence(sourceEvidence: string, productName: string): boolean {
+function hasProcurementAndProductEvidence(sourceEvidence: string, productName: string, targetCountry: string, targetCity?: string): boolean {
   if (!PROCUREMENT_ACTIVITY_EVIDENCE.test(sourceEvidence)) return false;
   const normalized = canonicalizeEvidence(sourceEvidence);
   const terms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
-  return terms.some((term) => normalized.includes(term));
+  const productMatches = terms.filter((term) => normalized.includes(term)).length;
+  if (productMatches < Math.min(2, terms.length)) return false;
+  const locationTerms = [...getTargetCountryAliases(targetCountry), ...(targetCity?.trim() ? [targetCity] : [])].map(canonicalizeEvidence).filter(Boolean);
+  return locationTerms.some((term) => normalized.includes(' ' + term + ' ') || normalized.startsWith(term + ' '));
 }
 export function evaluateBuyerQualification(
   candidate: ClassifiedCandidate,
@@ -425,7 +429,7 @@ export function evaluateBuyerQualification(
   const supportedPotentialProspect =
     ['IMPORTER', 'DISTRIBUTOR', 'WHOLESALER', 'RETAILER'].includes(candidate.entityType) &&
     Boolean(productName) &&
-    hasProcurementAndProductEvidence(sourceEvidence, productName ?? '');
+    hasProcurementAndProductEvidence(sourceEvidence, productName ?? '', targetCountry ?? '', targetCity);
 
   if (requestedBuyerType === 'IMPORTER' && !sourceBackedImporterEvidence && !supportedPotentialProspect) {
     return {
