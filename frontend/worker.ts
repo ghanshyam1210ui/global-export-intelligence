@@ -1,5 +1,6 @@
 interface Env {
   BACKEND_API_ORIGIN?: string;
+  GEI_PREVIEW_MODE?: string;
   ASSETS: {
     fetch(request: Request): Promise<Response>;
   };
@@ -22,6 +23,18 @@ export default {
     const incoming = new URL(request.url);
 
     if (incoming.pathname === '/api' || incoming.pathname.startsWith('/api/')) {
+      // Worker Previews must never proxy to production. No isolated preview API is
+      // currently provisioned, so keep preview UI safe and API routes explicitly disabled.
+      if (env.GEI_PREVIEW_MODE === 'true') {
+        return Response.json({
+          success: false,
+          error: { code: 'PREVIEW_API_DISABLED' },
+        }, {
+          status: 503,
+          headers: { 'Cache-Control': 'no-store' },
+        });
+      }
+
       let backend: URL;
 
       try {
