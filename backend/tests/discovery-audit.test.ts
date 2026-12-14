@@ -93,6 +93,7 @@ describe('Discovery Audit & Qualification Thresholds', () => {
       'IMPORTER',
       'Cotton Tote Bags',
       'Cotton Import House imports cotton tote bags into the United States from India.',
+      'United States',
     );
     expect(importerWithSourceEvidence.qualified).toBe(true);
   });
