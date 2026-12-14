@@ -11,7 +11,7 @@
 | PR #10 | Merged — backend dependency health correctness and Gemini model guidance |
 | PR #11 | Merged — Cloudflare build/deploy commands, Worker dry-run CI and Cloudflare setup instructions |
 | GitHub main CI | Run #45 SUCCESS; all steps passed, including Wrangler Worker dry-run and backend Docker image build |
-| Cloudflare Workers build | Production check for current main SHA reported SUCCESS; this is a provider build/deployment check, not a live URL/browser smoke test |
+| Cloudflare Workers build | Conflicting provider evidence for main: earlier build `acbf82ac-b3fd-4ca4-a57c-b7fb7888718a` reported SUCCESS, but the latest recorded check points to build `74ae18a9-f106-4165-abb4-670c13a7cda2` and reports FAILURE. Cloudflare build logs are inaccessible in this session. |
 | Railway backend | Deployment `a56afce1-4e01-41fa-9f45-7410e6017682` SUCCESS on the exact main SHA |
 | Railway Redis/Postgres | Both online; one replica each, no crashes or active critical/warning alerts |
 | Railway startup | Current backend logged “No pending migrations”, “Global Export Intelligence backend listening” and “BullMQ Automation Worker initialized” |
@@ -42,17 +42,18 @@
 The following are explicit outstanding acceptance tests and are not represented as completed:
 
 1. **Live browser/Worker smoke tests:** a direct HTTP/browser fetch of the homepage and proxied `/api/health` could not be completed from the connected execution environment. Cloudflare's production build check passed, but this does not prove that the public hostname, SPA route loading, or Worker proxy works end to end.
-2. **Authenticated workflows:** there is no authenticated GEI browser session available in this task. Login, role enforcement, Dashboard, Discovery, Buyer DB, CRM, Integrations, Reports, Downloads and user-to-user data isolation still require a real signed-in browser session and controlled test accounts.
-3. **Live discovery acceptance:** no new production search was launched. The target acceptance query is Indian Cotton Tote Bags / Textile & Retail / United States / Chicago / IMPORTER. Such a search writes discovery history and may add properly qualified records; it was not run without the authenticated session. Preserve the strict import-evidence gate.
-4. **Licensed shipment data:** ImportYeti is optional and disabled. Production variable inventory did not include ImportYeti key/enablement names. An authorized paid account, accepted terms and credits are required before it can be enabled.
+2. **Cloudflare release status:** resolve the latest failed build `74ae18a9-f106-4165-abb4-670c13a7cda2` in the Worker dashboard, check whether the earlier successful build is still the active production version, and verify a live homepage plus `/api/health` proxy request.
+3. **Authenticated workflows:** there is no authenticated GEI browser session available in this task. Login, role enforcement, Dashboard, Discovery, Buyer DB, CRM, Integrations, Reports, Downloads and user-to-user data isolation still require a real signed-in browser session and controlled test accounts.
+4. **Live discovery acceptance:** no new production search was launched. The target acceptance query is Indian Cotton Tote Bags / Textile & Retail / United States / Chicago / IMPORTER. Such a search writes discovery history and may add properly qualified records; it was not run without the authenticated session. Preserve the strict import-evidence gate.
+5. **Licensed shipment data:** ImportYeti is optional and disabled. Production variable inventory did not include ImportYeti key/enablement names. An authorized paid account, accepted terms and credits are required before it can be enabled.
 5. **Gemini/Gmail/Serper:** variable names were present for Gemini, OAuth and Serper, but no authenticated provider request or OAuth flow was completed. Variable presence alone does not establish connectivity, quota, authorization or deliverability. Do not send email during validation.
-6. **Backups:** Railway reports no configured scheduled volume backups and no existing volume backups for the backend, Redis or PostgreSQL. PostgreSQL point-in-time recovery is off. Configure a backup policy through the account plan/dashboard before the production acceptance sign-off; backup policy changes and fees require owner awareness.
-7. **PC access:** the current session has no local computer/desktop permission or local Mac filesystem tool. It cannot grant macOS permissions, inspect the user's local clone or operate the browser on the user's behalf.
+7. **Backups:** Railway reports no configured scheduled volume backups and no existing volume backups for the backend, Redis or PostgreSQL. PostgreSQL point-in-time recovery is off. Configure a backup policy through the account plan/dashboard before the production acceptance sign-off; backup policy changes and fees require owner awareness.
+8. **PC access:** the current session has no local computer/desktop permission or local Mac filesystem tool. It cannot grant macOS permissions, inspect the user's local clone or operate the browser on the user's behalf.
 
 ## Safe next acceptance sequence
 
 1. Check the final status of GitHub main CI run #45 and confirm the completed Docker image build.
-2. Open the Cloudflare Worker build history and confirm the current main build's deployed version and hostname. The repository build scripts are ready; the Worker root directory is the repository root, build command is `npm run build:worker`, and deploy command is `npm run deploy:worker`.
+2. Open the Cloudflare Worker build history, resolve the newest failed build, confirm the actual active production version and hostname. The repository build scripts are ready; the Worker root directory is the repository root, build command is `npm run build:worker`, and deploy command is `npm run deploy:worker`.
 3. With an authorized browser/PC session, verify the homepage, `/discovery`, authentication, dashboard and proxied `/api/health`.
 4. Use dedicated non-production test users to verify ADMIN/MEMBER/VIEWER permissions and shared Buyer vs private CRM/report ownership.
 5. Validate PDF/XLSX/CSV report creation, persistent storage and user-scoped downloads.
