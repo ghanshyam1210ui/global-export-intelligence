@@ -23,6 +23,7 @@ flowchart LR
 - `frontend/`: React 19, TypeScript, Vite, React Router, Tailwind, Vitest.
 - `backend/`: Express 5, Node 22, Prisma 6, PostgreSQL, Redis/BullMQ, Gemini, Serper, Gmail OAuth, exports.
 - `backend/prisma/schema.prisma` and `backend/prisma/migrations/`: database model and versioned migrations.
+- Discovery product-fit checks accept bounded cotton/canvas/reusable/tote/shopping-bag synonyms while requiring two independent product attributes or categories in the same source sentence; they do not treat generic bag-related content as importer evidence.
 - `frontend/worker.ts` and `wrangler.jsonc`: Cloudflare static asset handler and `/api` reverse proxy.
 - `.github/workflows/ci.yml`: unit, integration, schema, typecheck and build gates.
 

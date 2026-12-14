@@ -339,8 +339,22 @@ function getEvidenceSentences(sourceEvidence: string): string[] {
 
 function productMatchCount(sentence: string, productName: string): number {
   const normalized = ' ' + canonicalizeEvidence(sentence) + ' ';
-  const terms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
-  return terms.filter((term) => normalized.includes(' ' + term + ' ')).length;
+  const productTerms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
+  const exactMatches = productTerms.filter((term) => normalized.includes(' ' + term + ' ')).length;
+  const isCottonBagProduct = /\b(?:cotton|canvas|tote|bag|bags|shopping bag|reusable bag|promotional bag)\b/i.test(productName);
+  if (!isCottonBagProduct) return exactMatches;
+
+  // Grouped, bounded synonyms allow common bag terminology while requiring
+  // evidence for at least two independent product attributes/categories.
+  const synonymGroups = [
+    ['cotton', 'canvas', 'organic cotton'],
+    ['tote', 'totes', 'shopping', 'reusable', 'promotional', 'carrier', 'eco-friendly', 'eco'],
+    ['bag', 'bags', 'sack', 'sacks', 'carryall', 'carryalls'],
+  ];
+  const matchedGroups = synonymGroups.filter((group) =>
+    group.some((term) => normalized.includes(' ' + canonicalizeEvidence(term) + ' ')),
+  ).length;
+  return Math.max(exactMatches, matchedGroups);
 }
 
 export function hasExplicitImportActivityEvidence(sourceEvidence: string, productName = '', targetCountry = ''): boolean {

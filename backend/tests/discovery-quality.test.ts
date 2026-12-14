@@ -648,6 +648,8 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago, USA.', 'cotton tote bags', 'United States')).toBe(true);
     expect(hasExplicitImportActivityEvidence('A company imports cotton tote bags into Germany. A separate US office serves local customers.', 'cotton tote bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('A US-based company imports cotton tote bags from India.', 'cotton tote bags', 'United States')).toBe(true);
+    expect(hasExplicitImportActivityEvidence('A US importer imports reusable shopping bags for US distribution.', 'Indian Cotton Tote Bags', 'United States')).toBe(true);
+    expect(hasExplicitImportActivityEvidence('A US importer buys canvas tote bags for resale in the United States.', 'Indian Cotton Tote Bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago.', 'cotton tote bags', 'United States')).toBe(false);
     expect(findPrimaryCountryMismatch('Fischer Import GmbH is headquartered in Germany and imports cotton tote bags.', 'United States')).toBe('Germany');
     expect(findPrimaryCountryMismatch('A US importer buys from Germany and ships to Chicago.', 'United States')).toBeNull();
