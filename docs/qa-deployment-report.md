@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Source control | Main SHA above; PRs #10 and #11 merged | Pass |
 | GitHub main CI | Run #45, all job steps completed with SUCCESS | Pass |
-| GitHub PR #12 CI | Run #46, all GitHub job steps completed with SUCCESS | Pass (Cloudflare preview check failed separately) |
+| GitHub PR #12 CI | Run #52 on head `b9bb1165637abcf56909e74b76ca7d13d43b0d76`; all steps passed including discovery empty-state test, Worker proxy tests, isolated DB/Redis, Wrangler dry-run and Docker build | Pass |
 | TypeScript / Prisma | Typecheck and Prisma schema validation in CI | Pass |
 | Unit + frontend tests | Backend and frontend Vitest suite in CI | Pass |
 | Database/queue integration | Isolated PostgreSQL and Redis integration tests in CI | Pass |
@@ -53,7 +53,8 @@
 - Earlier successful build check: `acbf82ac-b3fd-4ca4-a57c-b7fb7888718a` (active production version not independently confirmed).
 - Latest recorded failed build check: `74ae18a9-f106-4165-abb4-670c13a7cda2`; the dashboard log was not accessible from the connected session.
 - Repository configuration: root `wrangler.jsonc`; Worker assets directory `frontend/dist/`; backend proxy origin `https://gei-backend-api-production.up.railway.app`.
-- Current Worker build check succeeded, but an external browser/HTTP smoke test of the site and proxied `/api/health` was not available in this execution environment.
+- Earlier Worker build check `acbf82ac-b3fd-4ca4-a57c-b7fb7888718a` succeeded, but the latest main build check and current PR preview check failed. An external browser/HTTP smoke test of the site and proxied `/api/health` was not available in this execution environment.
+- PR build comments reference two different Cloudflare account IDs for a Worker with the same name. Confirm the account that owns the production hostname before changing build settings. The Builds API uses a user-scoped token with `Workers Builds Configuration: Edit`; `Workers Scripts: Read` is needed only for Worker tag lookup.
 
 ## Change history in this release sequence
 
@@ -88,4 +89,4 @@ Current root README, architecture reference, environment reference, operations r
 
 ## Release decision
 
-**Backend deployment and CI are successful. Cloudflare production build evidence is conflicting and GEI is not declared fully client-ready yet** because the latest recorded Cloudflare build failed, public frontend/proxy smoke testing, authenticated user workflows, backup/restore readiness and external provider authorization remain unverified or unavailable. This is a bounded acceptance gap, not evidence of a Railway outage.
+**Backend deployment, main CI and PR #12 GitHub CI are successful. Cloudflare build evidence is conflicting and the current PR preview has failed; GEI is not declared fully client-ready yet** because Cloudflare release status, public frontend/proxy smoke testing, authenticated user workflows, backup/restore readiness and external provider authorization remain unverified or unavailable. This is a bounded acceptance gap, not evidence of a Railway outage.
