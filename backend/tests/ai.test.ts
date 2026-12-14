@@ -17,11 +17,11 @@ const {
 }));
 
 vi.mock('@google/genai', () => ({
-  GoogleGenAI: vi.fn(() => ({
-    models: {
+  GoogleGenAI: class GoogleGenAIMock {
+    models = {
       generateContent: mockGenerateContent,
-    },
-  })),
+    };
+  },
 }));
 
 vi.mock('../src/config/env.js', () => ({
