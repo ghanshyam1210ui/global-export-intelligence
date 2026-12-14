@@ -80,6 +80,29 @@ describe('Cloudflare Worker API proxy', () => {
     });
   });
 
+  it('disables API proxying in Cloudflare previews to prevent production data access', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const env = {
+      BACKEND_API_ORIGIN: 'https://gei-backend-api-production.up.railway.app',
+      GEI_PREVIEW_MODE: 'true',
+      ASSETS: { fetch: vi.fn() },
+    } as unknown as WorkerEnv;
+
+    const response = await worker.fetch(
+      new Request('https://preview.global-export-intelligence.workers.dev/api/health'),
+      env,
+    );
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toEqual({
+      success: false,
+      error: { code: 'PREVIEW_API_DISABLED' },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('serves non-API routes through the static assets binding', async () => {
     const request = new Request('https://global-export-intelligence.example/discovery');
     const assetResponse = new Response('single-page-app', { status: 200 });
