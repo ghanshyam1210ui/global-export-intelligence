@@ -72,7 +72,10 @@ export async function executeAutomationPipeline(automationId: string, existingRu
 
   try {
     await appendRunLog(run.id, 1, 'Parameters Loaded', `Target: ${automation.productName} in ${automation.targetCountry}`);
-    await appendRunLog(run.id, 2, 'Starting Buyer Discovery', 'Querying configured discovery providers');
+    await appendRunLog(run.id, 2, 'Starting Buyer Discovery', 'Preparing configured search providers');
+    await appendRunLog(run.id, 3, 'Querying Search Providers', 'Executing the configured buyer-intent and market queries');
+    await appendRunLog(run.id, 4, 'Extracting Public Source Evidence', 'Fetching public company pages and capturing source excerpts');
+    await appendRunLog(run.id, 5, 'Classifying & Qualifying Candidates', 'Applying source evidence, company type, product relevance and country checks');
 
     const discovery = await runBuyerDiscovery({
       productName: automation.productName,
@@ -120,7 +123,8 @@ export async function executeAutomationPipeline(automationId: string, existingRu
       qualifiedCount = discovery.buyers.length;
     }
 
-    await appendRunLog(run.id, 10, 'Buyers Saved in PostgreSQL', `${discovery.buyers.length} buyer records persisted`);
+    await appendRunLog(run.id, 9, 'Aggregating Automation Results', `Finalized ${discovery.buyers.length} discovered buyers and ${discovery.duplicatesCount} duplicate skips`);
+    await appendRunLog(run.id, 10, 'Buyer Records Confirmed in PostgreSQL', `${discovery.buyers.length} buyer records were saved by discovery`);
 
     let reportId: string | null = null;
     if (automation.generateReport) {
