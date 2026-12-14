@@ -935,6 +935,28 @@ export function resolveOfficialWebsite(
   return domainMatchesCompany || siteNameMatchesCompany ? sourceUrl : null;
 }
 
+function hasExplicitCompanyCityEvidence(sourceEvidence: string, targetCity: string): boolean {
+  const city = targetCity.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\export async function runBuyerDiscovery(input: DiscoveryQueryInput) {');
+  if (!city) return false;
+
+  const locationContext = new RegExp(
+    `\\\\b(?:headquartered|headquarters|based|located|registered|incorporated|main office|office|warehouse|facility|distribution center)\\\\s+(?:in|at|near)\\\\s+${city}\\\\b`,
+    'i',
+  );
+  const reverseLocationContext = new RegExp(
+    `\\\\b${city}\\\\s+(?:office|headquarters|warehouse|facility|distribution center)\\\\b`,
+    'i',
+  );
+  const postalAddressContext = new RegExp(
+    `\\\\b${city}\\\\s*,\\\\s*[A-Z]{2}\\\\s+\\\\d{5}(?:-\\\\d{4})?\\\\b`,
+    'i',
+  );
+
+  return locationContext.test(sourceEvidence) ||
+    reverseLocationContext.test(sourceEvidence) ||
+    postalAddressContext.test(sourceEvidence);
+}
+
 export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   if (!input.userId) throw new Error('Discovery requires an authenticated user workspace');
   const startedAt = Date.now();
@@ -1295,6 +1317,10 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       continue;
     }
 
+    const evidencedCompanyCity = input.targetCity && hasExplicitCompanyCityEvidence(sourceEvidence, input.targetCity)
+      ? input.targetCity.trim()
+      : null;
+
     const buyer = await prisma.buyer.create({
       data: {
         companyName,
@@ -1302,7 +1328,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
         website: officialWebsite,
         normalizedDomain: officialDomain,
         country: input.targetCountry.trim(),
-        city: input.targetCity?.trim() || null,
+        city: evidencedCompanyCity,
         businessCategory: input.productCategory?.trim() || null,
         industry: input.industry?.trim() || null,
         buyerType: decision.mappedBuyerType,
@@ -1328,6 +1354,11 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
             potentialProcurementEvidence: hasProcurementAndProductEvidence(sourceEvidence, input.productName, input.targetCountry),
             requestedCountry: input.targetCountry,
             requestedCity: input.targetCity ?? null,
+            cityMatchRationale: !input.targetCity
+              ? 'No city-specific filter was requested.'
+              : evidencedCompanyCity
+                ? `Retrieved source text explicitly identifies the company location in ${evidencedCompanyCity}.`
+                : `The requested city (${input.targetCity}) was used for search, but retrieved company-source evidence did not establish a company address or office there; company city was left unset.`,
             countryMatchRationale: findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)
               ? `Excluded because source identifies primary location in ${findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)}.`
               : 'No explicit conflicting primary-country evidence was found. The result passed a same-source-sentence product and target-country evidence check.',

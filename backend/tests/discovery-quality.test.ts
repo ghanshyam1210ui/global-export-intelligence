@@ -701,6 +701,9 @@ describe('Buyer Discovery Quality Pipeline', () => {
       targetCity: 'Chicago',
       userId: 'user_1',
     });
+    expect(recovered.buyers[0]?.city).toBeNull();
+    const provenance = recovered.buyers[0]?.rawExtractedData as { evidenceProvenance?: Record<string, unknown> } | undefined;
+    expect(provenance?.evidenceProvenance?.cityMatchRationale).toContain('company city was left unset');
     expect(recovered.search.status).toBe('COMPLETED');
     expect(recovered.errorMessage).toBeNull();
     expect(recovered.search.errorMessage).toBeNull();
