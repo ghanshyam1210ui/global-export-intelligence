@@ -12,6 +12,7 @@ const {
   mockDiscoverySearchCreate,
   mockDiscoveryResultCreateMany,
   mockNotificationCreate,
+  mockSearchImportYetiUsImporters,
 } = vi.hoisted(() => ({
   mockGenerateContent: vi.fn(),
   mockSafeFetchPublicUrl: vi.fn(),
@@ -24,6 +25,7 @@ const {
   mockDiscoverySearchCreate: vi.fn(),
   mockDiscoveryResultCreateMany: vi.fn(),
   mockNotificationCreate: vi.fn(),
+  mockSearchImportYetiUsImporters: vi.fn(),
 }));
 
 vi.mock('@google/genai', () => ({
@@ -52,6 +54,10 @@ vi.mock('../src/config/env.js', () => ({
   integrationAvailability: { gemini: true, gmail: false, serper: true, serpapi: false, importyeti: false, supabase: false },
 }));
 
+vi.mock('../src/services/importyeti.service.js', () => ({
+  searchImportYetiUsImporters: mockSearchImportYetiUsImporters,
+}));
+
 vi.mock('../src/config/prisma.js', () => ({
   prisma: {
     buyer: { findFirst: mockBuyerFindFirst, findMany: mockBuyerFindMany, create: mockBuyerCreate },
@@ -63,6 +69,7 @@ vi.mock('../src/config/prisma.js', () => ({
   },
 }));
 
+import { env, integrationAvailability } from '../src/config/env.js';
 import {
   buildSearchQueries,
   buildSerperLocation,
@@ -92,6 +99,13 @@ describe('Buyer Discovery Quality Pipeline', () => {
     mockDiscoverySearchCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 's_1', ...data }));
     mockDiscoveryResultCreateMany.mockResolvedValue({ count: 0 });
     mockNotificationCreate.mockResolvedValue({});
+    mockSearchImportYetiUsImporters.mockReset().mockResolvedValue({
+      enabled: false, queried: false, candidates: [], rawRows: 0,
+      rejectedMissingIdentity: 0, rejectedNoShipmentEvidence: 0, rejectedCountry: 0, rejectedCity: 0,
+      requestCost: 0, totalCompanies: 0, creditsRemaining: null, error: null, errorCode: 'DISABLED',
+    });
+    Object.assign(env as unknown as Record<string, unknown>, { IMPORTYETI_API_KEY: '', IMPORTYETI_ENABLED: false });
+    Object.assign(integrationAvailability as unknown as Record<string, unknown>, { importyeti: false });
   });
 
   it('qualifies genuine importers and potential distributors (even without email/phone), excludes non-buyers, and records accurate history counts', async () => {
@@ -142,6 +156,69 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(res.counts.totalSavedBuyers).toBe(2);
   });
 
+  it('persists licensed US shipment matches as pending-verification importers without fabricating website or contact details', async () => {
+    Object.assign(env as unknown as Record<string, unknown>, { IMPORTYETI_API_KEY: 'unit-test-only-not-a-real-key', IMPORTYETI_ENABLED: true });
+    Object.assign(integrationAvailability as unknown as Record<string, unknown>, { importyeti: true });
+    fetchSpy.mockResolvedValue(new Response(JSON.stringify({ organic: [] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    mockSearchImportYetiUsImporters.mockResolvedValueOnce({
+      enabled: true,
+      queried: true,
+      candidates: [{
+        companyName: 'Chicago Cotton Goods LLC',
+        companyProfileUrl: 'https://www.importyeti.com/company/chicago-cotton-goods',
+        companyAddress: '123 West Lake Street Chicago IL 60601 United States',
+        companyWebsiteCandidates: ['chicagocottongoods.example'],
+        companyCountry: 'United States',
+        matchingShipmentDocuments: 14,
+        totalShipmentsOnRecord: 76,
+        productDescriptions: ['Cotton reusable tote bags'],
+        productFilter: 'cotton AND (tote OR canvas OR reusable)',
+      }],
+      rawRows: 1, rejectedMissingIdentity: 0, rejectedNoShipmentEvidence: 0, rejectedCountry: 0, rejectedCity: 0,
+      requestCost: 1, totalCompanies: 1, creditsRemaining: 99, error: null, errorCode: null,
+    });
+
+    const result = await runBuyerDiscovery({
+      productName: 'Indian Cotton Tote Bags',
+      productCategory: 'Textile & Retail',
+      targetCountry: 'United States',
+      targetCity: 'Chicago',
+      buyerType: 'IMPORTER',
+      userId: 'user_1',
+    });
+
+    expect(mockSearchImportYetiUsImporters).toHaveBeenCalledTimes(1);
+    expect(result.qualifiedBuyers).toHaveLength(1);
+    expect(result.qualifiedBuyers[0].classification.confidenceScore).toBeNull();
+    expect(result.qualifiedBuyers[0].buyer.verificationStatus).toBe('PENDING');
+    expect(result.diagnostics.licensedShipmentProvider).toMatchObject({ queried: true, rawRows: 1, accepted: 1, requestCost: 1, creditsRemaining: 99 });
+
+    const created = mockBuyerCreate.mock.calls[0]?.[0]?.data as Record<string, unknown>;
+    expect(created).toMatchObject({
+      companyName: 'Chicago Cotton Goods LLC',
+      website: null,
+      normalizedDomain: null,
+      country: 'United States',
+      city: 'Chicago',
+      buyerType: 'IMPORTER',
+      businessEmail: null,
+      publicPhone: null,
+      sourceProvider: 'importyeti_api',
+      sourceUrl: 'https://www.importyeti.com/company/chicago-cotton-goods',
+      verificationStatus: 'PENDING',
+    });
+    const raw = created.rawExtractedData as { evidenceProvenance: Record<string, unknown>; classification: Record<string, unknown> };
+    expect(raw.evidenceProvenance).toMatchObject({
+      sourceProvider: 'importyeti_api',
+      matchingShipmentDocuments: 14,
+      requestedCountry: 'United States',
+      requestedCity: 'Chicago',
+      importActivityEvidence: true,
+    });
+    expect(raw.evidenceProvenance.providerCompanyWebsiteCandidates).toEqual(['chicagocottongoods.example']);
+    expect(raw.classification.confidenceScore).toBeNull();
+    expect(JSON.stringify(raw)).not.toContain('unit-test-only-not-a-real-key');
+  });
   it('rejects Nordstrom and Michaels from an IMPORTER search when pages only show retail stock/catalogue activity', async () => {
     const organic = [
       {
