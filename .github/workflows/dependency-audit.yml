@@ -67,6 +67,10 @@ jobs:
                     })
               }, null, 2));
             }
+            if (label === 'FRONTEND WORKSPACE (CLOUDFLARE WORKER BUILD)' && (totals.total ?? 0) > 0) {
+              console.error('Frontend workspace still has dependency advisories; failing the security gate.');
+              process.exitCode = 1;
+            }
           }
           NODE
           echo "npm audit exit codes: all=${all_exit}, production-only=${production_exit}, frontend=${frontend_exit} (reporting job retains all JSON files)."
