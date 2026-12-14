@@ -1,0 +1,53 @@
+name: GEI Dependency Remediation
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+jobs:
+  update-locked-dependencies:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'security/dependency-audit-and-remediation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout remediation branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Upgrade affected Vitest workspaces
+        run: |
+          npm install --ignore-scripts --workspace=frontend --save-dev vitest@5.1.2
+          npm install --ignore-scripts --workspace=backend --save-dev vitest@5.1.2 @vitest/coverage-v8@5.1.2
+      - name: Apply all compatible npm audit fixes
+        shell: bash
+        run: |
+          set +e
+          npm audit fix --ignore-scripts
+          fix_exit=$?
+          set -e
+          echo "npm audit fix exit code: ${fix_exit}; remaining advisories will be reported by the dedicated audit workflow."
+      - name: Commit dependency manifest and lockfile changes
+        shell: bash
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json backend/package.json frontend/package.json
+          if git diff --cached --quiet; then
+            echo "No dependency changes to commit."
+            exit 0
+          fi
+          git commit -m "Upgrade vulnerable test tooling and compatible dependencies"
+          git push origin "HEAD:${BRANCH_NAME}"
