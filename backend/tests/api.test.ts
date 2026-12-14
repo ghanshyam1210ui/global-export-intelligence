@@ -1,8 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { createApp } from '../src/app.js';
+import { areDependenciesHealthy, createApp } from '../src/app.js';
 
 const app = createApp();
+
+describe('API health dependencies', () => {
+  it('requires both PostgreSQL and Redis to report a healthy backend', () => {
+    expect(areDependenciesHealthy({ ok: true }, { ok: true })).toBe(true);
+    expect(areDependenciesHealthy({ ok: false }, { ok: true })).toBe(false);
+    expect(areDependenciesHealthy({ ok: true }, { ok: false })).toBe(false);
+  });
+
+  it('reports dependency status without exposing internal error details', async () => {
+    const res = await request(app).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.dependencies).toEqual({
+      database: { ok: true },
+      redis: { ok: true },
+    });
+  });
+});
 
 describe('API Security, Validation & Route Enforcement', () => {
   it('sets Helmet security headers on responses', async () => {
