@@ -88,7 +88,7 @@ export function MarketIntelPage() {
         <p className="text-sm text-slate-500">Country-wise export opportunities, HS-code market research via Gemini AI, and sourced trade baselines.</p>
       </div>
 
-      {items.some((m) => /reference|seed_baseline/i.test(m.dataSource) || /^\\d{4}-Q[1-4]$/.test(m.dataDate)) && (
+      {items.some((m) => /reference|seed_baseline/i.test(m.dataSource) || /^\d{4}-Q[1-4]$/.test(m.dataDate)) && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
           Historical reference baselines only — these values are not live market data. Verify the latest figures directly with the linked statistical sources before making commercial decisions.
         </div>
@@ -160,7 +160,7 @@ export function MarketIntelPage() {
                 Score {m.opportunityScore}/100
               </span>
             </div>
-            {( /reference|seed_baseline/i.test(m.dataSource) || /^\\d{4}-Q[1-4]$/.test(m.dataDate)) && (
+            {( /reference|seed_baseline/i.test(m.dataSource) || /^\d{4}-Q[1-4]$/.test(m.dataDate)) && (
               <p className="text-[11px] font-medium text-amber-800">Historical reference data · {m.dataDate} · not a live market feed</p>
             )}
             <div className="text-sm text-slate-700">{m.demandIndicator}</div>

@@ -1224,7 +1224,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     const evidenceCapturedAt = new Date().toISOString();
 
     const queryDiagnostic = queryDiagnostics[entry.item.queryIndex ?? 0];
-    if (hasExplicitImportActivityEvidence(sourceEvidence, input.productName, input.targetCountry, input.targetCity)) queryDiagnostic.importerEvidenceHits++;
+    if (hasExplicitImportActivityEvidence(sourceEvidence, input.productName, input.targetCountry)) queryDiagnostic.importerEvidenceHits++;
     if (findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)) queryDiagnostic.countryMismatches++;
     queryDiagnostic.candidateTypes[classifiedCandidate.entityType] = (queryDiagnostic.candidateTypes[classifiedCandidate.entityType] ?? 0) + 1;
     const decision = evaluateBuyerQualification(
@@ -1323,8 +1323,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
             sourceProvider: providerUsed,
             capturedAt: evidenceCapturedAt,
             sourceExcerpt: sourceEvidence.slice(0, 2400),
-            importActivityEvidence: hasExplicitImportActivityEvidence(sourceEvidence, input.productName, input.targetCountry, input.targetCity),
-            potentialProcurementEvidence: hasProcurementAndProductEvidence(sourceEvidence, input.productName, input.targetCountry, input.targetCity),
+            importActivityEvidence: hasExplicitImportActivityEvidence(sourceEvidence, input.productName, input.targetCountry),
+            potentialProcurementEvidence: hasProcurementAndProductEvidence(sourceEvidence, input.productName, input.targetCountry),
             requestedCountry: input.targetCountry,
             requestedCity: input.targetCity ?? null,
             countryMatchRationale: findPrimaryCountryMismatch(sourceEvidence, input.targetCountry)

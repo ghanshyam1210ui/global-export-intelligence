@@ -260,7 +260,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
           index: 0,
           title: 'Windy City Importers',
           sourceUrl: 'https://windycityimporters.example',
-          snippet: 'Imports cotton tote bags in Chicago.',
+          snippet: 'Imports cotton tote bags in Chicago, USA.',
           pageTitle: null,
           pageDescription: null,
           pageTextExcerpt: null,
@@ -294,7 +294,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
           index: 0,
           title: 'Windy City Importers',
           sourceUrl: 'https://windycityimporters.example',
-          snippet: 'Imports cotton tote bags in Chicago.',
+          snippet: 'Imports cotton tote bags in Chicago, USA.',
           pageTitle: null,
           pageDescription: null,
           pageTextExcerpt: null,
@@ -499,7 +499,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
         return new Response(
           JSON.stringify({
             organic: [
-              { title: 'Midwest Eco Bags Co', link: 'https://midwestecobags.example', snippet: 'Imports cotton tote bags in Chicago.' },
+              { title: 'Midwest Eco Bags Co', link: 'https://midwestecobags.example', snippet: 'Imports cotton tote bags in Chicago, USA.' },
               { title: 'Directory Listing', link: dirUrl, snippet: 'Suppliers directory.' },
             ],
           }),
@@ -593,14 +593,14 @@ describe('Buyer Discovery Quality Pipeline', () => {
       return new Response(
         JSON.stringify({
           organic: [
-            { title: 'Windy City Importers', link: 'https://windycityimporters.example', snippet: 'Imports cotton tote bags into Chicago.' },
+            { title: 'Windy City Importers', link: 'https://windycityimporters.example', snippet: 'Imports cotton tote bags into Chicago, USA.' },
           ],
         }),
         { status: 200 },
       );
     });
 
-    mockSafeFetchPublicUrl.mockResolvedValueOnce(htmlRes('Windy City Importers imports cotton tote bags.'));
+    mockSafeFetchPublicUrl.mockResolvedValueOnce(htmlRes('Windy City Importers imports cotton tote bags for the United States market.'));
     mockGenerateContent.mockResolvedValueOnce({
       text: JSON.stringify({
         results: [
@@ -639,6 +639,7 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(hasExplicitImportActivityEvidence('Fischer Import GmbH, based in Germany, wholesale supplier of cotton tote bags.', 'cotton tote bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('US Importers directory lists cotton tote bags and suppliers.', 'cotton tote bags', 'United States')).toBe(false);
     expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago, USA.', 'cotton tote bags', 'United States', 'Chicago')).toBe(true);
+    expect(hasExplicitImportActivityEvidence('Windy City Importers imports cotton tote bags into Chicago.', 'cotton tote bags', 'United States')).toBe(false);
     expect(findPrimaryCountryMismatch('Fischer Import GmbH is headquartered in Germany and imports cotton tote bags.', 'United States')).toBe('Germany');
     expect(findPrimaryCountryMismatch('A US importer buys from Germany and ships to Chicago.', 'United States')).toBeNull();
   });
