@@ -10,7 +10,7 @@
 | GitHub main | `9e9b4ae6e48e5fb72eb2ad60de94daf45eb75c20` after PR #10 and PR #11 |
 | PR #10 | Merged — backend dependency health correctness and Gemini model guidance |
 | PR #11 | Merged — Cloudflare build/deploy commands, Worker dry-run CI and Cloudflare setup instructions |
-| GitHub main CI | Run #45 was in progress at the time this document was written; final Docker image step was still running |
+| GitHub main CI | Run #45 SUCCESS; all steps passed, including Wrangler Worker dry-run and backend Docker image build |
 | Cloudflare Workers build | Production check for current main SHA reported SUCCESS; this is a provider build/deployment check, not a live URL/browser smoke test |
 | Railway backend | Deployment `a56afce1-4e01-41fa-9f45-7410e6017682` SUCCESS on the exact main SHA |
 | Railway Redis/Postgres | Both online; one replica each, no crashes or active critical/warning alerts |
