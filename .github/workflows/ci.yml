@@ -75,5 +75,7 @@ jobs:
         run: mkdir -p storage/test-reports && npm --workspace=backend run test:integration
       - name: Production build
         run: npm run build
+      - name: Validate Cloudflare Worker bundle without deploying
+        run: npx --yes wrangler@4.173.1 deploy --dry-run --config wrangler.jsonc
       - name: Build backend Docker image
         run: docker build --tag gei-backend:ci --file backend/Dockerfile .
