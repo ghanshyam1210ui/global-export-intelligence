@@ -41,10 +41,6 @@
       "uuid": "^11.1.1",
       "tmp": "^0.2.7"
     },
-    "cheerio": {
-      "css-select": "^7.0.0",
-      "css-what": "^8.1.0"
-    },
     "glob": "^14.0.6",
     "rimraf": "^6.1.5",
     "readdir-glob": "^4.0.0",
