@@ -9,7 +9,8 @@
 | Area | Evidence | Result |
 | --- | --- | --- |
 | Source control | Main SHA above; PRs #10 and #11 merged | Pass |
-| GitHub CI | Run #45, all job steps completed with SUCCESS | Pass |
+| GitHub main CI | Run #45, all job steps completed with SUCCESS | Pass |
+| GitHub PR #12 CI | Run #46, all GitHub job steps completed with SUCCESS | Pass (Cloudflare preview check failed separately) |
 | TypeScript / Prisma | Typecheck and Prisma schema validation in CI | Pass |
 | Unit + frontend tests | Backend and frontend Vitest suite in CI | Pass |
 | Database/queue integration | Isolated PostgreSQL and Redis integration tests in CI | Pass |
