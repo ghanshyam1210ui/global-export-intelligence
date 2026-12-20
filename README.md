@@ -179,3 +179,12 @@ QA must not send real email, start live campaigns, enable outbound automation or
 ## Deferred scope
 
 Website redesign and n8n integration are explicitly out of scope. This runbook concerns the current application, existing BullMQ automation, and production stabilization.
+
+## Submission and operator checks
+
+- In **Buyer Discovery**, enter a destination city. Turn on **Only this city** to require local company location evidence before saving web results. Shipment and RFQ sources must also match the city. Leave it off to review national matches with an unconfirmed city label. A delivery destination alone does not establish an office. Wider searches can produce valid zero results.
+- In **Buyer Database**, open a company and select **Check public contacts**. The lookup reads the listed site and up to two contact pages on the same origin. Check each displayed source before use. This button never edits shared company data. New discovery results retain source links for public contact details. A public contact does not establish consent to receive messages.
+- In **Settings**, confirm your current password to generate a private, single-use offline recovery code valid for 90 days. Store it in a password manager. Replace it after a password change or reset. Under **Forgot password?**, choose **Use a saved recovery code**. A successful reset signs out prior sessions.
+- Email recovery is optional and off by default. To enable it, the designated administrator must first authorize Gmail, confirm their Google account under **Integrations**, and explicitly authorize use of that mailbox for recovery. Configure `GEI_RECOVERY_SENDER` on the backend with the same address as the active administrator and linked Gmail account. Clear this variable to disable. Email codes expire after 15 minutes. A request is limited to one per account every two minutes and delivery uses a daily cap. A request acknowledgement does not confirm delivery. Check the mailbox and backend logs for failed deliveries. Never copy passwords or recovery codes into tickets or logs.
+- **Test Connection** for Gmail checks the Google identity without sending a message. A campaign still requires a separate approver. Do not send real mail, enable scheduled outreach or turn on paid data for a demo.
+- This release reuses the existing user reset fields and Redis. No database migration is needed. To roll back, restore the previous Worker and API release together and clear the optional email sender setting. Do not reset PostgreSQL.

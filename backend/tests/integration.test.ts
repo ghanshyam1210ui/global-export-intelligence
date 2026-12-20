@@ -1,10 +1,11 @@
 import fs from 'fs';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/config/prisma.js';
 import { checkRedisConnection, closeRedisConnection } from '../src/config/redis.js';
 import { env } from '../src/config/env.js';
+import * as gmail from '../src/services/gmail.service.js';
 
 const databaseName = new URL(env.DATABASE_URL).pathname.replace(/^\//, '');
 const redisUrl = new URL(env.REDIS_URL);
@@ -241,4 +242,43 @@ describe('GEI Live PostgreSQL, Redis, Auth, CRM & Report Integration Tests', () 
     await prisma.emailCampaign.delete({ where: { id: campaignId } });
   });
 
+  it('requires a password for an offline code, replaces older codes and revokes sessions after one use', async () => {
+    const issue = (currentPassword: string) => agent.post('/api/auth/recovery-code')
+      .set('Origin', 'http://localhost:5173').send({ currentPassword });
+    const reset = (token: string) => request(app).post('/api/auth/reset-password')
+      .send({ token, newPassword: 'ReplacementPassword123!' });
+    await issue('incorrect').expect(400);
+    const first = await issue('StrongPassword123!').expect(200);
+    expect(first.headers['cache-control']).toContain('no-store');
+    const second = await issue('StrongPassword123!').expect(200);
+    await reset(first.body.data.code).expect(400);
+    const results = await Promise.all([reset(second.body.data.code), reset(second.body.data.code)]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 400]);
+    await agent.get('/api/auth/me').expect(401);
+    await reset(second.body.data.code).expect(400);
+    await request(app).post('/api/auth/login').send({ email: testEmail, password: 'ReplacementPassword123!' }).expect(200);
+  });
+
+  it('delivers an expiring recovery code only to an active account and prevents reuse without sending real mail', async () => {
+    const send = vi.spyOn(gmail, 'deliverRecoveryCode').mockResolvedValue(undefined);
+    const sender = vi.spyOn(gmail, 'recoverySender').mockResolvedValue(null);
+    const ask = (email: string) => request(app).post('/api/auth/forgot-password').send({ email });
+    try {
+      await ask(testEmail).expect(503);
+      sender.mockResolvedValue({ accessToken: null, refreshToken: null, tokenExpiry: null, emailAddress: 'service@gei-test.local' });
+      const unknown = await ask('absent@gei-test.local').expect(202);
+      const accepted = await ask(testEmail).expect(202);
+      expect(unknown.body).toEqual(accepted.body);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const [, recipient, token] = send.mock.calls[0];
+      expect(recipient).toBe(testEmail);
+      expect(accepted.text).not.toContain(token);
+      const reset = () => request(app).post('/api/auth/reset-password').send({ token, newPassword: 'ReplacedAgain123!' });
+      await reset().expect(200);
+      await reset().expect(400);
+    } finally {
+      send.mockRestore();
+      sender.mockRestore();
+    }
+  });
 });

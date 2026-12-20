@@ -1,4 +1,7 @@
 import crypto from 'crypto';
+import { getRedisConnection } from '../config/redis.js';
+import { deliverRecoveryCode, recoverySender } from '../services/gmail.service.js';
+import { logger } from '../utils/logger.js';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -12,23 +15,23 @@ import { BadRequestError, ConflictError, UnauthorizedError } from '../utils/erro
 const router = Router();
 
 const registerSchema = z.object({
-  email: z.string().email().max(255),
+  email: z.string().trim().email().max(255),
   password: z.string().min(8).max(128),
   fullName: z.string().min(2).max(120),
   companyName: z.string().max(150).optional(),
 });
 
 const loginSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email(),
   password: z.string().min(1),
 });
 
 const forgotPasswordSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email(),
 });
 
 const resetPasswordSchema = z.object({
-  token: z.string().min(16),
+  token: z.string().trim().min(16).max(128),
   newPassword: z.string().min(8).max(128),
 });
 
@@ -207,48 +210,90 @@ router.post('/logout', requireAuth, async (req, res) => {
   res.json({ success: true, message: 'Logged out successfully' });
 });
 
-router.post('/forgot-password', validateBody(forgotPasswordSchema), async (req, res) => {
-  // No reset-email delivery provider is implemented. Do not create an undisclosed token
-  // or claim that a link has been delivered.
-  res.status(503).json({
-    success: false,
-    error: { code: 'PASSWORD_RESET_DELIVERY_UNAVAILABLE', message: 'Password reset delivery is not configured.' },
+// A user can prepare an offline code even when email is disabled.
+router.post('/recovery-code', requireAuth, validateBody(z.object({ currentPassword: z.string().min(1).max(128) })), async (req, res) => {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
+  if (!(await bcrypt.compare(req.body.currentPassword, user.passwordHash))) {
+    throw new BadRequestError('Current password is incorrect');
+  }
+  const code = 'gei-' + crypto.randomBytes(24).toString('base64url');
+  const expiresAt = new Date(Date.now() + 90 * 86400000);
+  const changed = await prisma.user.updateMany({
+    where: { id: user.id, isActive: true, passwordHash: user.passwordHash },
+    data: { resetTokenHash: hashToken(code), resetTokenExpiresAt: expiresAt },
   });
+  if (!changed.count) throw new BadRequestError('Sign in again to generate a recovery code');
+  await recordAuditLog({ userId: user.id, action: 'RECOVERY_CODE_CREATED', resource: 'User', resourceId: user.id });
+  res.set('Cache-Control', 'no-store').json({ success: true, data: { code, expiresAt } });
+});
+
+async function requestRecoveryEmail(sender: NonNullable<Awaited<ReturnType<typeof recoverySender>>>, email: string) {
+  const user = await prisma.user.findUnique({ where: { email }, select: { id: true, isActive: true, passwordHash: true } });
+  if (!user?.isActive) return;
+  const redis = getRedisConnection();
+  const cooldown = 'gei:recovery:cooldown:' + user.id;
+  if (await redis.set(cooldown, '1', 'EX', 120, 'NX') !== 'OK') return;
+  const countKey = 'gei:recovery:daily:' + new Date().toISOString().slice(0, 10);
+  const count = await redis.incr(countKey);
+  if (count === 1) await redis.expire(countKey, 86400);
+  if (count > env.EMAIL_DAILY_LIMIT) return;
+  const code = 'mail-' + crypto.randomBytes(24).toString('base64url');
+  const key = 'gei:recovery:email:' + hashToken(code);
+  // Bind email codes to the current password so a password change invalidates all of them.
+  await redis.set(key, user.id + ':' + hashToken(user.passwordHash), 'EX', 900);
+  try {
+    await deliverRecoveryCode(sender, email, code);
+  } catch {
+    await redis.del(key, cooldown);
+    throw new Error('Recovery delivery failed');
+  }
+}
+
+router.get('/recovery-options', async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ success: true, data: { emailEnabled: Boolean(await recoverySender()) } });
+});
+
+router.post('/forgot-password', validateBody(forgotPasswordSchema), async (req, res) => {
+  const sender = await recoverySender();
+  if (!sender) {
+    res.status(503).json({ success: false, error: {
+      code: 'PASSWORD_RESET_DELIVERY_UNAVAILABLE',
+      message: 'Email recovery is unavailable. Use your saved recovery code or contact your administrator.',
+    } });
+    return;
+  }
+  // Do not expose registration status or mail provider errors to an unauthenticated requester.
+  void requestRecoveryEmail(sender, req.body.email.toLowerCase()).catch(() => {
+    logger.warn('Recovery email delivery failed. Check the recovery sender and Redis.');
+  });
+  res.status(202).json({ success: true, data: { requested: true } });
 });
 
 router.post('/reset-password', validateBody(resetPasswordSchema), async (req, res) => {
   const { token, newPassword } = req.body as z.infer<typeof resetPasswordSchema>;
   const tokenHash = hashToken(token);
-
+  const invalid = () => new BadRequestError('Invalid or expired recovery code');
+  const mail = token.startsWith('mail-');
+  const mailKey = 'gei:recovery:email:' + tokenHash;
+  const binding = mail ? await getRedisConnection().get(mailKey) : null;
+  if (mail && !binding) throw invalid();
+  const selector = binding ? { id: binding.split(':')[0] } : { resetTokenHash: tokenHash, resetTokenExpiresAt: { gt: new Date() } };
   const user = await prisma.user.findFirst({
-    where: {
-      resetTokenHash: tokenHash,
-      resetTokenExpiresAt: { gt: new Date() },
-      isActive: true,
-    },
+    where: { ...selector, isActive: true }, select: { id: true, passwordHash: true },
   });
-
-  if (!user) {
-    throw new BadRequestError('Invalid or expired password reset token');
-  }
-
+  if (!user || (binding && binding !== user.id + ':' + hashToken(user.passwordHash))) throw invalid();
   const passwordHash = await bcrypt.hash(newPassword, env.BCRYPT_ROUNDS);
-
   await prisma.$transaction(async (tx) => {
-    await tx.user.update({
-      where: { id: user.id },
-      data: {
-        passwordHash,
-        resetTokenHash: null,
-        resetTokenExpiresAt: null,
-      },
+    const updated = await tx.user.updateMany({
+      where: { ...selector, id: user.id, passwordHash: user.passwordHash, isActive: true },
+      data: { passwordHash, resetTokenHash: null, resetTokenExpiresAt: null },
     });
-
+    if (!updated.count) throw invalid();
     await tx.session.updateMany({
-      where: { userId: user.id, revokedAt: null },
-      data: { revokedAt: new Date() },
+      where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() },
     });
   });
+  if (mail) await getRedisConnection().del(mailKey).catch(() => undefined);
 
   await recordAuditLog({
     userId: user.id,
@@ -294,6 +339,8 @@ router.patch('/me', requireAuth, validateBody(updateProfileSchema), async (req, 
       throw new BadRequestError('Current password is incorrect');
     }
     updates.passwordHash = await bcrypt.hash(newPassword, env.BCRYPT_ROUNDS);
+    updates.resetTokenHash = null;
+    updates.resetTokenExpiresAt = null;
   }
 
   const updated = await prisma.user.update({

@@ -39,6 +39,56 @@ function createOAuth2Client() {
   return new google.auth.OAuth2(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.GOOGLE_REDIRECT_URI);
 }
 
+type Mailbox = { accessToken: string | null; refreshToken: string | null; tokenExpiry: Date | null; emailAddress: string };
+
+function mailboxClient(conn: Mailbox) {
+  const auth = createOAuth2Client();
+  const access = decryptSecret(conn.accessToken);
+  if (!access) throw new BadRequestError('Reconnect Gmail in Integrations');
+  auth.setCredentials({
+    access_token: access, refresh_token: decryptSecret(conn.refreshToken) ?? undefined,
+    expiry_date: conn.tokenExpiry?.getTime(),
+  });
+  return auth;
+}
+
+export async function checkMailbox(conn: Mailbox) {
+  const auth = mailboxClient(conn);
+  const profile = await google.oauth2({ version: 'v2', auth }).userinfo.get({}, { timeout: 8000, retry: false });
+  return profile.data.email?.toLowerCase() === conn.emailAddress.toLowerCase();
+}
+
+// Only a designated active administrator can act as the platform recovery sender.
+export async function recoverySender() {
+  const email = env.GEI_RECOVERY_SENDER?.trim().toLowerCase();
+  if (!email || !integrationAvailability.gmail) return null;
+  return prisma.gmailConnection.findFirst({
+    where: {
+      emailAddress: { equals: email, mode: 'insensitive' }, isConnected: true, accessToken: { not: null },
+      user: { isActive: true, role: 'ADMIN', email: { equals: email, mode: 'insensitive' } },
+    },
+    select: { accessToken: true, refreshToken: true, emailAddress: true, tokenExpiry: true },
+  });
+}
+
+export async function deliverRecoveryCode(
+  sender: NonNullable<Awaited<ReturnType<typeof recoverySender>>>, recipient: string, code: string,
+) {
+  if (!/^[^\s@,;<>]+@[^\s@,;<>]+$/.test(recipient)) throw new BadRequestError('Invalid recipient');
+  const auth = mailboxClient(sender);
+  const raw = Buffer.from([
+    'From: ' + sender.emailAddress.replace(/[\r\n]/g, ''), 'To: ' + recipient,
+    'Subject: Your Global Export Intelligence recovery code',
+    'Content-Type: text/plain; charset=utf-8', '',
+    'Use this code in Forgot password on your GEI sign-in screen within 15 minutes.', '', code, '',
+    'Never share this code. If you did not request a reset, ignore this email. Your password has not changed.',
+  ].join('\r\n')).toString('base64url');
+  const response = await google.gmail({ version: 'v1', auth }).users.messages.send({
+    userId: 'me', requestBody: { raw },
+  }, { timeout: 10000, retry: false });
+  if (!response.data.id) throw new Error('Recovery email was not accepted');
+}
+
 export async function getGmailAuthUrl(userId: string): Promise<string> {
   const oauth2Client = createOAuth2Client();
   const redis = getRedisConnection();

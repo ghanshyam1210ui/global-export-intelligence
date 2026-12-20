@@ -45,6 +45,7 @@ const envSchema = z.object({
   DISCOVERY_MAX_HTML_BYTES: z.coerce.number().int().positive().default(524288),
   DISCOVERY_CLASSIFICATION_BATCH_SIZE: z.coerce.number().int().min(1).max(20).default(8),
 
+  GEI_RECOVERY_SENDER: z.union([z.literal(''), z.string().email()]).default(''),
   EMAIL_DAILY_LIMIT: z.coerce.number().int().positive().default(50),
   EMAIL_RATE_LIMIT_PER_HOUR: z.coerce.number().int().positive().default(15),
 

@@ -19,7 +19,7 @@ interface Buyer {
   verificationNotes: string | null;
   aiScore: number | null;
   aiCategory: string | null;
-  rawExtractedData?: { classification?: { reviewStatus?: string; evidence?: string } } | null;
+  rawExtractedData?: { emailSource?: string; phoneSource?: string; evidenceProvenance?: { requestedCity?: string }; classification?: { reviewStatus?: string; evidence?: string } } | null;
   crm?: { id: string } | null;
   isFavorite: boolean;
   tags: string[];
@@ -45,6 +45,45 @@ interface BuyerDetail extends Buyer {
     missingInformation: string[];
     createdAt: string;
   }>;
+}
+
+interface PublicContacts {
+  emails: string[];
+  phones: string[];
+  emailSource?: string;
+  phoneSource?: string;
+  httpStatus: number | null;
+}
+
+function SourceLink({ url, label }: { url?: string | null; label: string }) {
+  return url && /^https?:\/\//i.test(url) ? <a href={url} rel="noreferrer" target="_blank" className="ml-1 text-blue-700 underline">{label}</a> : null;
+}
+
+function ContactLookup({ website }: { website: string }) {
+  const [loading, setLoading] = useState(false);
+  const [info, setInfo] = useState<PublicContacts | null>(null);
+  const [error, setError] = useState(false);
+  async function check() {
+    setLoading(true);
+    setError(false);
+    setInfo(null);
+    try {
+      const data = await apiRequest<PublicContacts>('/discovery/extract', { method: 'POST', body: JSON.stringify({ url: website }) });
+      if (!data.httpStatus || data.httpStatus >= 400) setError(true);
+      else setInfo(data);
+    } catch { setError(true); } finally { setLoading(false); }
+  }
+  return <section className="space-y-2 text-xs">
+    <button type="button" disabled={loading} onClick={() => void check()} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 font-semibold text-blue-800">
+      {loading ? 'Checking website…' : 'Check public contacts'}
+    </button>
+    {error && <p role="alert">The company site could not be read. <SourceLink url={website} label="Open website" /></p>}
+    {info && <div role="status" className="space-y-1 break-words rounded-lg bg-blue-50 p-3">
+      <p className="font-medium">Website lookup · review before use · no saved changes</p>
+      <p>{info.emails.join(', ') || 'No public email found'}<SourceLink url={info.emailSource} label="Email source" /></p>
+      <p>{info.phones.join(', ') || 'No public phone found'}<SourceLink url={info.phoneSource} label="Phone source" /></p>
+    </div>}
+  </section>;
 }
 
 export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' | 'ai' }) {
@@ -406,7 +445,7 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="text-xl font-bold text-slate-900">{selectedBuyer.companyName}</h2>
-                <p className="text-xs text-slate-500">{selectedBuyer.country} • {selectedBuyer.buyerType}</p>
+                <p className="text-xs text-slate-500">{selectedBuyer.city ? selectedBuyer.city + ', ' : ''}{selectedBuyer.country} • {selectedBuyer.buyerType}</p>
               </div>
               <button onClick={() => setSelectedBuyer(null)}><X className="h-5 w-5" /></button>
             </div>
@@ -422,8 +461,9 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
             </div>
 
             <div className="rounded-lg bg-slate-50 p-4 text-xs space-y-1.5">
-              <div><strong>Email:</strong> {selectedBuyer.businessEmail || 'N/A'}</div>
-              <div><strong>Phone:</strong> {selectedBuyer.publicPhone || 'N/A'}</div>
+              {!selectedBuyer.city && selectedBuyer.rawExtractedData?.evidenceProvenance?.requestedCity && <p className="text-amber-800">Country-wide match · {selectedBuyer.rawExtractedData.evidenceProvenance.requestedCity} location unconfirmed</p>}
+              <div><strong>Email</strong> {selectedBuyer.businessEmail || 'N/A'} <SourceLink url={selectedBuyer.rawExtractedData?.emailSource} label="Source" /></div>
+              <div><strong>Phone</strong> {selectedBuyer.publicPhone || 'N/A'} <SourceLink url={selectedBuyer.rawExtractedData?.phoneSource} label="Source" /></div>
               <div><strong>Website:</strong> {selectedBuyer.website || 'N/A'}</div>
               <div><strong>Verification:</strong> {selectedBuyer.verificationStatus} {selectedBuyer.verificationNotes ? `(${selectedBuyer.verificationNotes})` : ''}</div>
               {selectedBuyer.rawExtractedData?.classification?.evidence && (
@@ -432,6 +472,7 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
               <div><strong>Source URL:</strong> {selectedBuyer.sourceUrl || 'Manual/CSV'}</div>
             </div>
 
+            {canWrite && selectedBuyer.website && <ContactLookup key={selectedBuyer.id} website={selectedBuyer.website} />}
             {selectedBuyer.aiAnalyses[0] && (
               <div className="rounded-lg border border-violet-200 bg-violet-50/50 p-4 space-y-2 text-xs">
                 <div className="font-bold text-violet-900">
