@@ -38,13 +38,7 @@ describe('DiscoveryPage UI', () => {
       user: { id: 'u1', email: 'admin@gei.local', fullName: 'Admin', role: 'ADMIN' },
     });
     const fetchMock = vi.spyOn(window, 'fetch');
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: [] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-    fetchMock.mockResolvedValueOnce(
+    fetchMock.mockResolvedValue(
       new Response(
         JSON.stringify({
           success: true,
@@ -81,20 +75,13 @@ describe('DiscoveryPage UI', () => {
         { status: 201, headers: { 'Content-Type': 'application/json' } },
       ),
     );
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: [] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-
     render(<DiscoveryPage mode="discovery" />);
     fireEvent.change(screen.getByPlaceholderText('e.g., Organic Turmeric Powder'), { target: { value: 'Turmeric' } });
     fireEvent.change(screen.getByPlaceholderText('e.g., United States, Germany, UAE'), { target: { value: 'Germany' } });
     fireEvent.click(screen.getByRole('button', { name: /Run Discovery/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Discovered 2 new buyers via/i)).toBeInTheDocument();
+      expect(screen.getByText(/Saved 2 candidates via/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/Newly Qualified Buyer Candidates \(1\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Potential Buyers Needing Review \(1\)/i)).toBeInTheDocument();
@@ -103,17 +90,24 @@ describe('DiscoveryPage UI', () => {
     expect(screen.getByText(/Administrator Read-Only Discovery Audit/i)).toBeInTheDocument();
   });
 
+  it('shows a failed search separately from a valid empty result', async () => {
+    vi.spyOn(window, 'fetch').mockResolvedValueOnce(Response.json({ data: {
+      search: { status: 'FAILED' }, buyers: [], duplicatesCount: 0, providerUsed: 'serper',
+      errorMessage: 'Provider unavailable',
+    } }));
+    render(<DiscoveryPage />);
+    fireEvent.change(screen.getByPlaceholderText('e.g., Organic Turmeric Powder'), { target: { value: 'Cotton bags' } });
+    fireEvent.change(screen.getByPlaceholderText('e.g., United States, Germany, UAE'), { target: { value: 'USA' } });
+    fireEvent.click(screen.getByRole('button', { name: /Run Discovery/i }));
+    expect(await screen.findByText(/Discovery could not finish/)).toBeInTheDocument();
+    expect(screen.queryByText(/No new qualified importers/)).not.toBeInTheDocument();
+  });
+
   it('explains zero importer results as insufficient evidence rather than absence of buyers', async () => {
     mockUseAuth.mockReturnValue({
       user: { id: 'u1', email: 'admin@gei.local', fullName: 'Admin', role: 'ADMIN' },
     });
     const fetchMock = vi.spyOn(window, 'fetch');
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: [] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -133,23 +127,16 @@ describe('DiscoveryPage UI', () => {
         { status: 201, headers: { 'Content-Type': 'application/json' } },
       ),
     );
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: [] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-
     render(<DiscoveryPage mode="discovery" />);
     fireEvent.change(screen.getByPlaceholderText('e.g., Organic Turmeric Powder'), { target: { value: 'Indian Cotton Tote Bags' } });
     fireEvent.change(screen.getByPlaceholderText('e.g., United States, Germany, UAE'), { target: { value: 'United States' } });
     fireEvent.click(screen.getByRole('button', { name: /Run Discovery/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/No verified importers found via serper/i)).toBeInTheDocument();
+      expect(screen.getByText(/No new qualified importers via serper/i)).toBeInTheDocument();
     });
     expect(
-      screen.getByText(/This does not establish that no suitable companies exist; it means this run did not find enough verifiable evidence/i),
+      screen.getByText(/The sources checked did not show enough evidence/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Discovered 0 new buyers/i)).not.toBeInTheDocument();
   });

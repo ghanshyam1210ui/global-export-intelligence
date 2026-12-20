@@ -206,6 +206,9 @@ class PublicWebDiscoveryProvider implements DiscoveryProvider {
       }
     });
 
+    if (!results.length && !$('.no-results, .result--no-result').length) {
+      throw new Error('Public search returned an unreadable page. Please retry later.');
+    }
     return results;
   }
 }
@@ -307,6 +310,7 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
 
     // Strip scripts/styles before extracting contacts and visible text
     $('script, style, noscript').remove();
+    $('p, li, td, br, h1, h2, h3, h4, section, div').after(' ');
     const rawBodyText = $('body').text();
 
     const mailtoEmails = $('a[href^="mailto:"]')
@@ -632,7 +636,7 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
       ? '("importer" OR "importers" OR "importing" OR "imports" OR "imported from")'
       : '("wholesale buyer" OR "retail buyer" OR "category buyer" OR "procurement manager")';
   candidates.push(
-    [productGroup, countryBuyerTerms, decisionMakerTerms, ...countryMarket, exclusions]
+    [productGroup, countryBuyerTerms, buyerType === 'IMPORTER' ? '("we import" OR "direct importer" OR "we source")' : decisionMakerTerms, ...countryMarket, exclusions]
       .filter(Boolean)
       .join(' '),
   );
@@ -726,6 +730,7 @@ export function parseBuyerDirectoryListingHtml(
   const $ = cheerio.load(html);
   $('script, style, noscript, nav, header, footer, aside').remove();
 
+  $('p, div, li, td, br, h2, h3, h4').after(' ');
   const normalizedProduct = stripOriginPrefix(productName) ?? productName;
   const productTerms = Array.from(
     new Set(
@@ -735,6 +740,7 @@ export function parseBuyerDirectoryListingHtml(
         .filter((word) => word.length >= 3 && !['and', 'the', 'for', 'with'].includes(word)),
     ),
   );
+  if (!productTerms.length) return [];
   const results: DirectoryBuyerLead[] = [];
   const seenUrls = new Set<string>();
   const buyingIntent = /\b(buyer|importer|importing|buy(?:ing)?|purchas(?:e|ing)|procurement|sourcing|quotation|quote|rfq|need|looking for|required quantity)\b/i;
@@ -745,7 +751,7 @@ export function parseBuyerDirectoryListingHtml(
       .replace(/(\d{1,2}),\s*([A-Za-z])/g, '$1 $2')
       .replace(/,\s*/g, ' ')
       .trim();
-    const parsed = new Date(normalized);
+    const parsed = new Date(normalized + ' UTC');
     return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
   };
 
@@ -783,23 +789,26 @@ export function parseBuyerDirectoryListingHtml(
     if (!buyingIntent.test(cardText)) continue;
 
     const combined = (title + ' ' + cardText).toLowerCase();
-    const matchingTerms = productTerms.filter((term) => combined.includes(term));
+    const words = new Set(combined.split(/[^a-z0-9]+/).map(word => word.replace(/s$/, '')));
+    const matchingTerms = productTerms.filter(term => words.has(term.replace(/s$/, '')));
     if (matchingTerms.length < Math.min(2, productTerms.length)) continue;
 
-    const importTo = cardText.match(/Import To\s*[:|]?\s*([A-Za-z]{2})(?=\s|Posted Date|Expire Date|$)/i)?.[1];
-    const countryLabel = cardText.match(/\bCountry(?:\/Region)?\s*[:|]?\s*([A-Za-z]{2,40})/i)?.[1];
-    const recordCountryCode = importTo?.toLowerCase() ?? resolveCountryCode((countryLabel ?? '').split(/\s+/)[0] ?? '');
+    // A delivery country takes precedence over a buyer's contact address.
+    const destination = cardText.match(/\bImport To\s*[:|]?\s*([a-z. ]+?)(?=\s*(?:Posted Date|Dated Posted|Expire Date|Country|Address|Email|Mobile|Name|Buying Products|Required Quantity|$))/i)?.[1];
+    const countryLabel = cardText.match(/\bCountry(?:\/Region)?\s*[:|]\s*([a-z. ]+?)(?=\s*(?:Posted Date|Dated Posted|Expire Date|Address|Email|Mobile|Name|Buying Products|Required Quantity|$))/i)?.[1];
+    const recordCountryCode = resolveCountryCode(destination ?? countryLabel ?? '');
     if (!recordCountryCode || recordCountryCode !== targetCountryCode) continue;
 
     const postedRaw = cardText.match(/(?:Posted Date|Dated Posted)\s*[:|]?\s*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s*,?\s*[A-Za-z]{3,9}\s*,?\s*\d{4})/i)?.[1];
     const postedAt = parseDate(postedRaw);
     if (!postedAt) continue;
-    const ageMs = Date.now() - new Date(postedAt).getTime();
-    if (ageMs > MAX_DIRECTORY_RFQ_AGE_DAYS * 24 * 60 * 60 * 1000 || ageMs < -24 * 60 * 60 * 1000) continue;
+    const today = new Date().toISOString().slice(0, 10);
+    const ageMs = Date.parse(today) - Date.parse(postedAt);
+    if (ageMs > MAX_DIRECTORY_RFQ_AGE_DAYS * 24 * 60 * 60 * 1000 || ageMs < 0) continue;
 
     const expiresRaw = cardText.match(/Expire Date\s*[:|]?\s*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s*,?\s*[A-Za-z]{3,9}\s*,?\s*\d{4})/i)?.[1];
     const expiresAt = parseDate(expiresRaw);
-    if (expiresAt && new Date(expiresAt).getTime() < Date.now()) continue;
+    if (/Expire Date/i.test(cardText) && (!expiresAt || expiresAt < today)) continue;
 
     const address = cardText.match(/\bAddress\s*[:|]?\s*(.+?)(?=\s+(?:Country|Email|Mobile|Import To)\s*[:|]|$)/i)?.[1]?.trim() ?? null;
     const delivery = cardText.match(/\bDelivery to\s+([^.;]+)/i)?.[1]?.trim() ?? null;
@@ -1035,6 +1044,10 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
         try {
           const fallback = new PublicWebDiscoveryProvider();
           const fallbackResults = await fallback.search(q, limit, geo);
+          if (!fallbackResults.length) {
+            errorMessage = errMsg;
+            continue;
+          }
           queryDiagnostics[i].provider = fallback.name;
           queryDiagnostics[i].rawHits = fallbackResults.length;
           queryDiagnostics[i].uniqueDomains = new Set(fallbackResults.map((item) => extractDomain(item.url)).filter(Boolean)).size;
@@ -1079,7 +1092,6 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     seenUrls.add(cleanUrl);
     if (!isDirectoryHost(item.url)) seenDomains.add(domain);
     searchResults.push(item);
-    if (searchResults.length >= limit) break;
   }
 
   const expandableDirectoryPages = searchResults
@@ -1090,12 +1102,13 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       expandBuyerDirectoryPage(item, input.productName, input.targetCountry, input.targetCity),
     ),
   );
-  const directoryBuyerLeads = directoryLeadGroups.flat();
-  expandableDirectoryPages.forEach((item, index) => {
-    const queryDiagnostic = queryDiagnostics[item.queryIndex ?? 0];
-    queryDiagnostic.rfqOpportunities += directoryLeadGroups[index]?.length ?? 0;
-    queryDiagnostic.exclusionReasons.DIRECTORY = (queryDiagnostic.exclusionReasons.DIRECTORY ?? 0) + 1;
-  });
+  const rfqUrls = new Set<string>();
+  const directoryBuyerLeads = directoryLeadGroups.flatMap((group, index) => group.filter(lead => {
+    if (rfqUrls.has(lead.sourceUrl)) return false;
+    rfqUrls.add(lead.sourceUrl);
+    queryDiagnostics[expandableDirectoryPages[index].queryIndex ?? 0].rfqOpportunities++;
+    return true;
+  }));
   const directoryLeadsBySource = new Map<string, DirectoryBuyerLead[]>(
     expandableDirectoryPages.map(
       (item, index): [string, DirectoryBuyerLead[]] => [
@@ -1110,6 +1123,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   const preExcludedDirectoryCandidates: ExcludedDiscoveryCandidate[] = [];
   for (const item of searchResults) {
     if (!isDirectoryHost(item.url)) continue;
+    const reasons = queryDiagnostics[item.queryIndex ?? 0].exclusionReasons;
+    reasons.DIRECTORY = (reasons.DIRECTORY ?? 0) + 1;
     const key = normalizeWebsiteUrl(item.url) ?? item.url;
     const leadCount = directoryLeadsBySource.get(key)?.length ?? 0;
     preExcludedDirectoryCandidates.push({
@@ -1121,24 +1136,16 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       buyerSuitability: 'NOT_A_BUYER',
       confidenceScore: 0,
       exclusionReason: 'Excluded: B2B directory page; matching purchase requests are shown separately as unverified RFQ opportunities.',
-      evidence: leadCount > 0
-        ? leadCount + ' target-market RFQ opportunity/ies extracted. Company identity remains unverified and is not written into the shared Buyer database.'
+      evidence: !directoryLeadsBySource.has(key)
+        ? 'Directory listing excluded without a purchase request lookup.'
+        : leadCount > 0
+        ? leadCount + ' matching purchase request(s) found. Company identity needs verification.'
         : 'No current, product-matched RFQ with a matching destination country was publicly extractable from this page.',
     });
   }
 
+  // Keep RFQs and deterministic exclusions outside the company fetch budget.
   const finalSearchResults: SearchResultItem[] = [];
-  const finalSeenDomains = new Set<string>();
-  for (const item of searchResults) {
-    if (isDirectoryHost(item.url)) continue;
-    const cleanUrl = normalizeWebsiteUrl(item.url);
-    const domain = extractDomain(item.url);
-    if (!cleanUrl || !domain || finalSeenDomains.has(domain)) continue;
-    finalSeenDomains.add(domain);
-    finalSearchResults.push(item);
-    if (finalSearchResults.length >= limit) break;
-  }
-
   const excludedCandidates: ExcludedDiscoveryCandidate[] = [...preExcludedDirectoryCandidates];
   const candidatesToClassify: Array<{
     item: SearchResultItem;
@@ -1147,7 +1154,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     classificationInput: ClassificationInputItem;
   }> = [];
 
-  for (const item of finalSearchResults) {
+  for (const item of searchResults) {
+    if (isDirectoryHost(item.url)) continue;
     const cleanUrl = normalizeWebsiteUrl(item.url);
     const domain = extractDomain(item.url);
     if (!cleanUrl || !domain) continue;
@@ -1185,23 +1193,54 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       continue;
     }
 
-    const knownDirectory = isDirectoryHost(cleanUrl);
-    const knownDataProvider = isDataProviderHost(cleanUrl);
-
-    // Do not extract emails/phones from directories or data providers to avoid attributing third-party contacts to a buyer
-    const meta =
-      knownDirectory || knownDataProvider
-        ? null
-        : await extractCompanyMetadataFromUrl(cleanUrl);
-    if (!knownDirectory && !knownDataProvider) {
-      queryDiagnostic.fetchAttempts++;
-      const status = meta?.httpStatus === null || meta?.httpStatus === undefined ? (meta?.error ? 'ERROR' : 'NO_RESPONSE') : String(meta.httpStatus);
-      queryDiagnostic.fetchStatuses[status] = (queryDiagnostic.fetchStatuses[status] ?? 0) + 1;
-      if (meta?.httpStatus !== null && meta?.httpStatus !== undefined && meta.httpStatus >= 200 && meta.httpStatus < 300) {
-        queryDiagnostic.fetchSuccesses++;
-        if (meta.pageTextExcerpt && meta.pageTextExcerpt.length >= 100) queryDiagnostic.parseSuccesses++;
-      } else queryDiagnostic.fetchFailures++;
+    if (isDataProviderHost(cleanUrl)) {
+      const reasons = queryDiagnostic.exclusionReasons;
+      reasons.DATA_PROVIDER = (reasons.DATA_PROVIDER ?? 0) + 1;
+      excludedCandidates.push({
+        title: item.title, companyName: null, sourceUrl: item.url, officialWebsite: null,
+        entityType: 'DATA_PROVIDER', buyerSuitability: 'NOT_A_BUYER', confidenceScore: null,
+        exclusionReason: 'Excluded: Import/trade data provider.',
+        evidence: 'The source lists trade data about other companies.',
+      });
+      continue;
     }
+    finalSearchResults.push(item);
+  }
+
+  // Preserve interleaved order for ties. Prioritize direct evidence over generic pages.
+  if (finalSearchResults.length > limit) {
+    const rank = (item: SearchResultItem) => {
+      const text = [item.title, item.snippet].join(' ');
+      if (isLikelyArticleOrCategoryPage(item.url, item.title) || findPrimaryCountryMismatch(text, input.targetCountry)) return -1;
+      if (hasExplicitImportActivityEvidence(text, input.productName, input.targetCountry)) return 2;
+      return hasProcurementAndProductEvidence(text, input.productName, input.targetCountry) ? 1 : 0;
+    };
+    const ranks = new Map(finalSearchResults.map(item => [item, rank(item)]));
+    finalSearchResults.sort((a, b) => ranks.get(b)! - ranks.get(a)!);
+    finalSearchResults.length = limit;
+  }
+
+  // Fetch up to four sites at a time, then assemble AI inputs in stable source order.
+  const metadata = new Map<string, Awaited<ReturnType<typeof extractCompanyMetadataFromUrl>>>();
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, finalSearchResults.length) }, async () => {
+    while (next < finalSearchResults.length) {
+      const item = finalSearchResults[next++];
+      const url = normalizeWebsiteUrl(item.url)!;
+      metadata.set(url, await extractCompanyMetadataFromUrl(url));
+    }
+  }));
+  for (const item of finalSearchResults) {
+    const cleanUrl = normalizeWebsiteUrl(item.url)!;
+    const queryDiagnostic = queryDiagnostics[item.queryIndex ?? 0];
+    const meta = metadata.get(cleanUrl)!;
+    queryDiagnostic.fetchAttempts++;
+    const status = meta?.httpStatus === null || meta?.httpStatus === undefined ? (meta?.error ? 'ERROR' : 'NO_RESPONSE') : String(meta.httpStatus);
+    queryDiagnostic.fetchStatuses[status] = (queryDiagnostic.fetchStatuses[status] ?? 0) + 1;
+    if (meta?.httpStatus !== null && meta?.httpStatus !== undefined && meta.httpStatus >= 200 && meta.httpStatus < 300) {
+      queryDiagnostic.fetchSuccesses++;
+      if (meta.pageTextExcerpt && meta.pageTextExcerpt.length >= 100) queryDiagnostic.parseSuccesses++;
+    } else queryDiagnostic.fetchFailures++;
 
     const index = candidatesToClassify.length;
     candidatesToClassify.push({
@@ -1217,8 +1256,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
         pageDescription: meta?.description ?? null,
         pageTextExcerpt: meta?.pageTextExcerpt ?? null,
         siteName: meta?.siteName ?? null,
-        isKnownDirectoryHost: knownDirectory,
-        isKnownDataProviderHost: knownDataProvider,
+        isKnownDirectoryHost: false,
+        isKnownDataProviderHost: false,
       },
     });
   }
@@ -1277,7 +1316,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       input.targetCity,
     );
     if (!decision.qualified || !classifiedCandidate.companyName) {
-      const exclusionKey = (decision.exclusionReason ?? 'Excluded by buyer qualification rules').split(':')[0] ?? 'Other';
+      const exclusionKey = decision.exclusionReason ?? 'Excluded by buyer qualification rules';
       queryDiagnostic.exclusionReasons[exclusionKey] = (queryDiagnostic.exclusionReasons[exclusionKey] ?? 0) + 1;
       excludedCandidates.push({
         title: entry.item.title,
@@ -1422,8 +1461,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     }
   }
 
-  const normalizedTargetCountry = input.targetCountry.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-  const isUnitedStatesTarget = ['united states', 'united states of america', 'usa', 'us'].includes(normalizedTargetCountry);
+  const isUnitedStatesTarget = geo.gl === 'us';
   const isImporterSearch = (input.buyerType ?? 'IMPORTER') === 'IMPORTER';
   const licensedShipmentProviderDiagnostics = {
     provider: 'importyeti_api',
@@ -1668,8 +1706,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       data: {
         userId: input.userId,
         type: 'BUYERS_DISCOVERED',
-        title: `${savedBuyers.length} New Buyers Discovered`,
-        message: `Qualified ${savedBuyers.length} buyers for ${input.productName} in ${input.targetCountry} (${duplicatesCount} duplicates skipped, ${excludedCandidates.length} excluded).`,
+        title: `${savedBuyers.length} discovery records saved`,
+        message: `${qualifiedBuyers.length} qualified and ${potentialBuyers.length} awaiting review for ${input.productName} in ${input.targetCountry} (${duplicatesCount} duplicates skipped, ${excludedCandidates.length} excluded).`,
         link: '/buyers',
       },
     });

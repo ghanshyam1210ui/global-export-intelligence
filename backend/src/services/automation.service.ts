@@ -89,23 +89,28 @@ export async function executeAutomationPipeline(automationId: string, existingRu
       userId: automation.userId ?? undefined,
     });
 
+    if (discovery.search.status === 'FAILED') {
+      throw new Error(discovery.errorMessage || 'Discovery could not complete. Retry this run later.');
+    }
+    // Only evidence-qualified records may advance beyond manual review.
+    const qualified = discovery.qualifiedBuyers.map(item => item.buyer);
     await appendRunLog(
       run.id,
       6,
       'Discovery, Extraction & Deduplication Complete',
-      `Discovered ${discovery.buyers.length} unique buyers via ${discovery.providerUsed}; skipped ${discovery.duplicatesCount} duplicates`,
+      `Saved ${discovery.buyers.length} records via ${discovery.providerUsed}; skipped ${discovery.duplicatesCount} duplicates`,
     );
 
     let qualifiedCount = 0;
 
-    await appendRunLog(run.id, 7, 'Verifying Buyer Records', `Checking website reachability & DNS MX for ${discovery.buyers.length} buyers`);
-    for (const buyer of discovery.buyers) {
+    await appendRunLog(run.id, 7, 'Verifying Buyer Records', `Checking website reachability & DNS MX for ${qualified.length} qualified candidates`);
+    for (const buyer of qualified) {
       await verifyBuyerRecord(buyer.id, automation.userId ?? undefined);
     }
 
     if (automation.runAIAnalysis && integrationAvailability.gemini) {
       await appendRunLog(run.id, 8, 'Gemini AI Analysis & Scoring', 'Analyzing buyers with Google Gemini AI');
-      for (const buyer of discovery.buyers) {
+      for (const buyer of qualified) {
         try {
           const analysis = await analyzeBuyerWithGemini(buyer.id, automation.userId, automation.productName);
           if (analysis.overallScore >= 60) qualifiedCount++;
@@ -120,7 +125,7 @@ export async function executeAutomationPipeline(automationId: string, existingRu
         'AI Analysis Skipped',
         automation.runAIAnalysis ? 'GEMINI_API_KEY not configured; skipping AI scoring' : 'AI analysis disabled for this automation',
       );
-      qualifiedCount = discovery.buyers.length;
+      qualifiedCount = qualified.length;
     }
 
     await appendRunLog(run.id, 9, 'Aggregating Automation Results', `Finalized ${discovery.buyers.length} discovered buyers and ${discovery.duplicatesCount} duplicate skips`);
@@ -168,7 +173,7 @@ export async function executeAutomationPipeline(automationId: string, existingRu
         userId: automation.userId ?? null,
         type: 'AUTOMATION_COMPLETED',
         title: `Automation Completed: ${automation.name}`,
-        message: `Discovered ${discovery.buyers.length} buyers (${discovery.duplicatesCount} duplicates skipped).`,
+        message: `Saved ${qualified.length} qualified candidates and ${discovery.potentialBuyers.length} prospects for review (${discovery.duplicatesCount} duplicates skipped).`,
         link: '/automation',
       },
     });

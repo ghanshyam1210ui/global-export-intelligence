@@ -125,6 +125,7 @@ interface DiscoveryDiagnostics {
   final: { qualified: number; potential: number; rfqs: number; excluded: number };
 }
 interface DiscoveryResult {
+  search?: { status: string; buyerType?: string };
   providerUsed: string;
   duplicatesCount: number;
   errorMessage: string | null;
@@ -155,6 +156,8 @@ interface SearchHistoryItem {
   provider: string;
   status: string;
   resultsCount: number;
+  qualifiedCount?: number | null;
+  potentialCount?: number | null;
   duplicatesCount: number;
   durationMs: number | null;
   createdAt: string;
@@ -209,6 +212,8 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
 
   const [extractUrl, setExtractUrl] = useState('');
   const [extracted, setExtracted] = useState<ExtractedMeta | null>(null);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [history, setHistory] = useState<SearchHistoryItem[]>([]);
 
   const [auditLoading, setAuditLoading] = useState(false);
@@ -216,17 +221,21 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
   const [auditError, setAuditError] = useState<string | null>(null);
 
   const loadHistory = async () => {
+    setHistoryError(false);
+    setHistoryLoading(true);
     try {
       const items = await apiRequest<SearchHistoryItem[]>('/discovery/history');
       setHistory(items);
     } catch {
-      // ignore
+      setHistoryError(true);
+    } finally {
+      setHistoryLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadHistory();
-  }, []);
+    if (mode === 'history') void loadHistory();
+  }, [mode]);
 
   const handleDiscovery = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -249,8 +258,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
             .filter(Boolean),
         }),
       });
-      setResult(data);
-      void loadHistory();
+      setResult({ ...data, search: { status: data.search?.status ?? 'COMPLETED', buyerType } });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Discovery failed');
     } finally {
@@ -338,7 +346,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Discovery Search History</h1>
-          <p className="text-sm text-slate-500">Your discovery search history, showing qualified buyers saved rather than raw search results.</p>
+          <p className="text-sm text-slate-500">Saved records include qualified candidates and prospects awaiting review. Older searches may only have a total.</p>
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
@@ -349,16 +357,22 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                 <th className="px-4 py-3">Target Market</th>
                 <th className="px-4 py-3">Buyer Type</th>
                 <th className="px-4 py-3">Provider</th>
+                <th className="px-4 py-3">Saved</th>
                 <th className="px-4 py-3">Qualified Buyers</th>
+                <th className="px-4 py-3">Needs review</th>
                 <th className="px-4 py-3">Duplicates</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Date</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {history.length === 0 ? (
+              {historyError || historyLoading ? (
+                <tr><td colSpan={10} className="p-5 text-center">
+                  {historyError ? <span role="alert">Could not load searches. <button className="text-blue-700 underline" onClick={() => void loadHistory()}>Retry</button></span> : 'Loading searches…'}
+                </td></tr>
+              ) : history.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
                     <History className="mx-auto mb-2 h-6 w-6" />
                     No discovery searches yet.
                   </td>
@@ -371,6 +385,8 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                     <td className="px-4 py-3 text-xs">{h.buyerType || 'ALL'}</td>
                     <td className="px-4 py-3 text-xs font-mono">{h.provider}</td>
                     <td className="px-4 py-3 font-semibold text-blue-700">{h.resultsCount}</td>
+                    <td className="px-4 py-3">{h.qualifiedCount ?? '—'}</td>
+                    <td className="px-4 py-3">{h.potentialCount ?? '—'}</td>
                     <td className="px-4 py-3 text-slate-500">{h.duplicatesCount}</td>
                     <td className="px-4 py-3">
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold">{h.status}</span>
@@ -386,21 +402,9 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
     );
   }
 
-  const qualifiedItems = result?.qualifiedBuyers ?? (result?.buyers ?? []).map((buyer) => ({
-    buyer,
-    classification: {
-      companyName: buyer.companyName,
-      officialWebsite: buyer.website,
-      entityType: buyer.buyerType || 'IMPORTER',
-      buyerSuitability: 'BUYER',
-      confidenceScore: 0,
-      evidence: '',
-      publicInfo: [],
-      missingInfo: [],
-      sourceUrl: buyer.sourceUrl || '',
-    },
-    reviewStatus: 'QUALIFIED_BUYER' as const,
-  }));
+  const qualifiedItems = result?.qualifiedBuyers ?? [];
+  const importerSearch = result?.search?.buyerType === 'IMPORTER';
+  const failed = result?.search?.status === 'FAILED';
   const potentialItems = result?.potentialBuyers ?? [];
   const excludedItems = result?.excludedCandidates ?? [];
   const directoryLeadItems = result?.directoryBuyerLeads ?? [];
@@ -512,9 +516,12 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Sparkles className="h-4 w-4 text-blue-600" />
-                {buyerType === 'IMPORTER' && qualifiedItems.length === 0
-                  ? `No verified importers found via ${result.providerUsed}${potentialItems.length > 0 ? ` • ${potentialItems.length} potential prospects need review` : ''}`
-                  : `Discovered ${result.buyers.length} new buyers via ${result.providerUsed}`}
+                {failed
+                  ? 'Discovery could not finish. Please retry.'
+                  : qualifiedItems.length === 0 && importerSearch
+                    ? `No new qualified importers via ${result.providerUsed}`
+                    : `Saved ${result.buyers.length} candidates via ${result.providerUsed}`}
+
               </div>
               <div className="flex flex-wrap gap-2 text-xs">
                 <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
@@ -544,9 +551,15 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
               <div className="rounded bg-amber-50 p-2 text-xs text-amber-800">{result.errorMessage}</div>
             )}
 
-            {buyerType === 'IMPORTER' && qualifiedItems.length === 0 && potentialItems.length === 0 && directoryLeadItems.length === 0 && (
+            {!failed && failedItems.length > 0 && (
+              <p className="text-sm text-amber-800">Partial results. Some sources could not be classified. Retry later to check those sources.</p>
+            )}
+            {!failed && result.duplicatesCount > 0 && !result.buyers.length && (
+              <p className="text-sm">Matching records already exist. <a href="/buyers" className="text-blue-700 underline">Open Buyer Database</a></p>
+            )}
+            {!failed && !failedItems.length && !result.duplicatesCount && importerSearch && qualifiedItems.length === 0 && potentialItems.length === 0 && directoryLeadItems.length === 0 && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                No source-backed importers, evidence-backed buying prospects, or matching public RFQs were established from the retrieved public sources. This does not establish that no suitable companies exist; it means this run did not find enough verifiable evidence. Try a broader product description or review the excluded sources.
+                The sources checked did not show enough evidence of importing or purchasing. Try the product name without its origin or a city filter. Choose Distributor or Wholesaler if you also want to review purchasing prospects.
               </div>
             )}
 

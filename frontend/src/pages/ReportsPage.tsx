@@ -28,6 +28,7 @@ const REPORT_TYPES = [
 export function ReportsPage() {
   const { user } = useAuth();
   const canWrite = user?.role === 'ADMIN' || user?.role === 'MEMBER';
+  const [error, setError] = useState<string | null>(null);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [reportType, setReportType] = useState('BUYER_DISCOVERY');
   const [format, setFormat] = useState('PDF');
@@ -36,8 +37,12 @@ export function ReportsPage() {
   const [loading, setLoading] = useState(false);
 
   const load = async () => {
-    const data = await apiRequest<ReportItem[]>('/reports');
-    setReports(data);
+    try {
+      const data = await apiRequest<ReportItem[]>('/reports');
+      setReports(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   useEffect(() => {
@@ -46,6 +51,7 @@ export function ReportsPage() {
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     setLoading(true);
     try {
       await apiRequest('/reports/generate', {
@@ -59,14 +65,21 @@ export function ReportsPage() {
       });
       setTitle('');
       void load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Report generation failed.');
     } finally {
       setLoading(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    await apiRequest(`/reports/${id}`, { method: 'DELETE' });
-    void load();
+    try {
+      if (!window.confirm('Delete this report and its stored file?')) return;
+      await apiRequest(`/reports/${id}`, { method: 'DELETE' });
+      void load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   return (
@@ -76,6 +89,7 @@ export function ReportsPage() {
         <p className="text-sm text-slate-500">Generate downloadable PDF, Excel (XLSX), and CSV reports directly from live PostgreSQL records.</p>
       </div>
 
+      {error && <div role="alert" className="text-sm text-rose-700">{error}</div>}
       {canWrite && <form onSubmit={handleGenerate} className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-5 md:grid-cols-5">
         <select value={reportType} onChange={(e) => setReportType(e.target.value)} className="rounded-lg border px-3 py-2 text-sm">
           {REPORT_TYPES.map((rt) => (
@@ -123,7 +137,7 @@ export function ReportsPage() {
                   <td className="px-4 py-3">{r.recordCount}</td>
                   <td className="px-4 py-3 text-xs text-slate-500">{new Date(r.createdAt).toLocaleString()}</td>
                   <td className="px-4 py-3 flex items-center gap-3">
-                    <button onClick={() => void downloadFile(`/reports/${r.id}/download`, r.fileName)} className="inline-flex items-center gap-1 text-blue-600 hover:underline text-xs font-semibold">
+                    <button onClick={() => void downloadFile(`/reports/${r.id}/download`, r.fileName).catch(err => setError(err.message))} className="inline-flex items-center gap-1 text-blue-600 hover:underline text-xs font-semibold">
                       <Download className="h-3.5 w-3.5" />
                       Download
                     </button>

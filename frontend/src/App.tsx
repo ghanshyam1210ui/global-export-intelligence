@@ -48,9 +48,9 @@ export function App() {
             <Route index element={<OverviewPage />} />
             <Route path="discovery" element={<DiscoveryPage mode="discovery" />} />
             <Route path="extraction" element={<DiscoveryPage mode="extraction" />} />
-            <Route path="buyers" element={<BuyersCrmPage mode="crm" />} />
-            <Route path="verification" element={<BuyersCrmPage mode="verification" />} />
-            <Route path="ai-intelligence" element={<BuyersCrmPage mode="ai" />} />
+            <Route path="buyers" element={<BuyersCrmPage key="crm" mode="crm" />} />
+            <Route path="verification" element={<BuyersCrmPage key="verification" mode="verification" />} />
+            <Route path="ai-intelligence" element={<BuyersCrmPage key="ai" mode="ai" />} />
             <Route path="search-history" element={<DiscoveryPage mode="history" />} />
             <Route path="automation" element={<AutomationPage />} />
             <Route path="campaigns" element={<CampaignsPage />} />

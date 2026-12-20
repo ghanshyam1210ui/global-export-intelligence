@@ -88,7 +88,7 @@ export function mapGeminiError(err: unknown): AppError {
     return new AppError('Network error communicating with Google Gemini API.', 503, 'GEMINI_NETWORK_ERROR');
   }
 
-  return new AppError(`Gemini AI error: ${message}`, 502, 'GEMINI_API_ERROR');
+  return new AppError('Gemini could not process the request. Please retry later.', 502, 'GEMINI_API_ERROR');
 }
 
 async function generateJsonWithTimeout<T>(prompt: string, schema: z.ZodSchema<T>) {

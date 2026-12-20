@@ -1,3 +1,4 @@
+import { summarizeSearch } from '../utils/discovery-summary.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import type { VerificationStatus } from '@prisma/client';
@@ -12,10 +13,10 @@ import { BadRequestError } from '../utils/errors.js';
 const router = Router();
 
 const discoverySchema = z.object({
-  productName: z.string().min(2).max(150),
+  productName: z.string().trim().min(2).max(150),
   productCategory: z.string().max(120).optional(),
-  targetCountry: z.string().min(2).max(100),
-  targetCity: z.string().max(100).optional(),
+  targetCountry: z.string().trim().min(2).max(100),
+  targetCity: z.string().trim().max(100).optional(),
   buyerType: z
     .enum(['IMPORTER', 'WHOLESALER', 'DISTRIBUTOR', 'RETAILER', 'MANUFACTURER', 'TRADING_COMPANY', 'PROCUREMENT_COMPANY'])
     .optional(),
@@ -35,9 +36,14 @@ router.post('/search', requireAuth, requireRole('ADMIN', 'MEMBER'), validateBody
     userId: req.user!.id,
   });
 
+  const { diagnostics, search, ...results } = result;
   res.status(201).json({
     success: true,
-    data: result,
+    data: {
+      ...results,
+      search: summarizeSearch(search),
+      ...(req.user!.role === 'ADMIN' ? { diagnostics } : {}),
+    },
   });
 });
 
@@ -91,7 +97,7 @@ router.get('/history', requireAuth, async (req, res) => {
       user: { select: { fullName: true, email: true } },
     },
   });
-  res.json({ success: true, data: searches });
+  res.json({ success: true, data: searches.map(summarizeSearch) });
 });
 
 router.get('/audit', requireAuth, requireRole('ADMIN'), async (req, res) => {

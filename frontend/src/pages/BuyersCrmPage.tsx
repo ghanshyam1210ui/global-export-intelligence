@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, Plus, Sparkles, Star, Trash2, Upload, X } from 'lucide-react';
 import { apiRequest, downloadFile } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -19,6 +19,8 @@ interface Buyer {
   verificationNotes: string | null;
   aiScore: number | null;
   aiCategory: string | null;
+  rawExtractedData?: { classification?: { reviewStatus?: string; evidence?: string } } | null;
+  crm?: { id: string } | null;
   isFavorite: boolean;
   tags: string[];
   segment: string | null;
@@ -61,24 +63,53 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [page, setPage] = useState(1);
+  const [busy, setBusy] = useState(true);
+  const requestId = useRef(0);
+  const pageSize = 20;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
   const loadBuyers = async () => {
-    const params = new URLSearchParams();
+    const id = ++requestId.current;
+    setBusy(true);
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
     if (search) params.set('search', search);
     if (countryFilter) params.set('country', countryFilter);
     if (mode === 'verification') params.set('verificationStatus', 'PENDING');
     if (mode === 'ai') params.set('sortBy', 'aiScore');
-    const res = await apiRequest<{ items: Buyer[]; pagination: { total: number } }>(`/buyers?${params.toString()}`);
-    setBuyers(res.items);
-    setTotal(res.pagination.total);
+    try {
+      const res = await apiRequest<{ items: Buyer[]; pagination: { total: number } }>(`/buyers?${params.toString()}`);
+      if (id !== requestId.current) return;
+      setTotal(res.pagination.total);
+      setBuyers(res.items);
+      if (!res.items.length && page > 1) setPage(Math.max(1, Math.ceil(res.pagination.total / pageSize)));
+    } catch (err) {
+      if (id !== requestId.current) return;
+      setBuyers([]);
+      setTotal(0);
+      setErrorMsg(err instanceof Error ? err.message : 'Could not load records.');
+    } finally {
+      if (id === requestId.current) setBusy(false);
+    }
   };
 
   useEffect(() => {
-    void loadBuyers();
-  }, [mode, search, countryFilter]);
+    setSelectedIds([]);
+    setErrorMsg(null);
+    setBusy(true);
+    const timer = window.setTimeout(() => void loadBuyers(), 150);
+    return () => {
+      requestId.current++;
+      window.clearTimeout(timer);
+    };
+  }, [mode, search, countryFilter, page]);
 
   const openDetail = async (id: string) => {
-    const detail = await apiRequest<BuyerDetail>(`/buyers/${id}`);
-    setSelectedBuyer(detail);
+    try {
+      const detail = await apiRequest<BuyerDetail>(`/buyers/${id}`);
+      setSelectedBuyer(detail);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   const handleAddBuyer = async (e: React.FormEvent) => {
@@ -99,10 +130,15 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Remove this buyer from your CRM?')) return;
-    await apiRequest(`/buyers/${id}`, { method: 'DELETE' });
-    if (selectedBuyer?.id === id) setSelectedBuyer(null);
-    void loadBuyers();
+    try {
+      if (!window.confirm('Remove this buyer from your CRM?')) return;
+      await apiRequest(`/buyers/${id}`, { method: 'DELETE' });
+      if (selectedBuyer?.id === id) setSelectedBuyer(null);
+      setSelectedIds([]);
+      void loadBuyers();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   const handleVerify = async (id: string) => {
@@ -130,45 +166,63 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
   };
 
   const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const fd = new FormData();
-    fd.append('file', file);
-    const res = await apiRequest<{ imported: number; duplicates: number }>('/buyers/import/csv', {
-      method: 'POST',
-      body: fd,
-    });
-    setStatusMsg(`Imported ${res.imported} buyers (${res.duplicates} duplicates skipped).`);
-    void loadBuyers();
+    try {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await apiRequest<{ imported: number; duplicates: number; skipped: number }>('/buyers/import/csv', {
+        method: 'POST',
+        body: fd,
+      });
+      setStatusMsg(`Imported ${res.imported} buyers (${res.duplicates} duplicates, ${res.skipped} incomplete rows).`);
+      void loadBuyers();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   const handleAddNote = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedBuyer || !newNote.trim()) return;
-    await apiRequest(`/buyers/${selectedBuyer.id}/notes`, {
-      method: 'POST',
-      body: JSON.stringify({ content: newNote }),
-    });
-    setNewNote('');
-    void openDetail(selectedBuyer.id);
+    try {
+      e.preventDefault();
+      if (!selectedBuyer || !newNote.trim()) return;
+      await apiRequest(`/buyers/${selectedBuyer.id}/notes`, {
+        method: 'POST',
+        body: JSON.stringify({ content: newNote }),
+      });
+      setNewNote('');
+      void openDetail(selectedBuyer.id);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   const toggleFavorite = async (buyer: Buyer) => {
-    await apiRequest(`/buyers/${buyer.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isFavorite: !buyer.isFavorite }),
-    });
-    void loadBuyers();
+    try {
+      await apiRequest(`/buyers/${buyer.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isFavorite: !buyer.isFavorite }),
+      });
+      void loadBuyers();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   const handleBulkAction = async (action: string) => {
-    if (selectedIds.length === 0) return;
-    await apiRequest('/buyers/bulk', {
-      method: 'POST',
-      body: JSON.stringify({ ids: selectedIds, action }),
-    });
-    setSelectedIds([]);
-    void loadBuyers();
+    try {
+      if (selectedIds.length === 0) return;
+      if (action === 'DELETE' && !window.confirm('Remove selected records from your CRM?')) return;
+      const result = await apiRequest<{ affected: number }>('/buyers/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ ids: selectedIds, action }),
+      });
+      setStatusMsg(`${result.affected} CRM records updated.`);
+      setSelectedIds([]);
+      void loadBuyers();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   const title =
@@ -192,14 +246,14 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
             <input type="file" accept=".csv" className="hidden" onChange={handleCsvUpload} />
           </label>}
           {canWrite && <button
-            onClick={() => void downloadFile('/buyers/export/csv', 'gei_buyers.csv')}
+            onClick={() => void downloadFile('/buyers/export/csv', 'gei_buyers.csv').catch(err => setErrorMsg(err.message))}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Download className="h-3.5 w-3.5" />
             Export CSV
           </button>}
           {canWrite && <button
-            onClick={() => setShowAddModal(true)}
+            onClick={() => { setErrorMsg(null); setShowAddModal(true); }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -209,20 +263,20 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
       </div>
 
       {statusMsg && <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{statusMsg}</div>}
-      {errorMsg && <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{errorMsg}</div>}
+      {!showAddModal && !selectedBuyer && errorMsg && <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{errorMsg}</div>}
 
       <div className="flex flex-wrap items-center gap-3">
         <input
           type="text"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setPage(1); setSearch(e.target.value); }}
           placeholder="Search company, email, contact..."
           className="w-64 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
         />
         <input
           type="text"
           value={countryFilter}
-          onChange={(e) => setCountryFilter(e.target.value)}
+          onChange={(e) => { setPage(1); setCountryFilter(e.target.value); }}
           placeholder="Filter by country..."
           className="w-48 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
         />
@@ -232,7 +286,7 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
               Verify Selected ({selectedIds.length})
             </button>}
             <button onClick={() => void handleBulkAction('DELETE')} className="rounded bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white">
-              Delete Selected
+              Remove from CRM
             </button>
           </div>
         )}
@@ -262,7 +316,7 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
             {buyers.length === 0 ? (
               <tr>
                 <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                  No matching buyer records found.
+                  {busy ? 'Loading buyers…' : 'No matching buyer records found.'}
                 </td>
               </tr>
             ) : (
@@ -292,6 +346,8 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
                   <td className="px-3 py-3 text-xs">{b.businessEmail || '—'}</td>
                   <td className="px-3 py-3">
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold">{b.verificationStatus}</span>
+                    {b.rawExtractedData?.classification?.reviewStatus === 'POTENTIAL_BUYER_REVIEW' &&
+                      <div className="mt-1 text-xs text-amber-800">Prospect for review</div>}
                   </td>
                   <td className="px-3 py-3 font-semibold">{b.aiScore !== null ? `${b.aiScore}/100` : '—'}</td>
                   <td className="px-3 py-3">
@@ -302,7 +358,7 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
                       {canWrite && <button onClick={() => void handleAnalyzeAI(b.id)} title="Gemini AI Score" className="text-violet-600 hover:text-violet-800">
                         <Sparkles className="h-4 w-4" />
                       </button>}
-                      {canWrite && <button onClick={() => void handleDelete(b.id)} title="Remove from my CRM" className="text-rose-600 hover:text-rose-800">
+                      {canWrite && b.crm && <button onClick={() => void handleDelete(b.id)} title="Remove from my CRM" className="text-rose-600 hover:text-rose-800">
                         <Trash2 className="h-4 w-4" />
                       </button>}
                     </div>
@@ -314,6 +370,12 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
         </table>
       </div>
 
+      {pages > 1 && <div className="flex items-center justify-between text-sm">
+        <button disabled={busy || page === 1} onClick={() => setPage(page - 1)} className="rounded border bg-white px-3 py-2 disabled:opacity-40">Previous</button>
+        <span aria-live="polite">Page {page} of {pages}</span>
+        <button disabled={busy || page >= pages} onClick={() => setPage(page + 1)} className="rounded border bg-white px-3 py-2 disabled:opacity-40">Next</button>
+      </div>}
+
       {showAddModal && canWrite && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <form onSubmit={handleAddBuyer} className="w-full max-w-md space-y-3 rounded-xl bg-white p-6 shadow-xl">
@@ -321,6 +383,7 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
               <h2 className="text-lg font-bold">Add Buyer to CRM</h2>
               <button type="button" onClick={() => setShowAddModal(false)}><X className="h-5 w-5" /></button>
             </div>
+            {errorMsg && <div role="alert" className="text-sm text-rose-700">{errorMsg}</div>}
             <input required placeholder="Company Name *" value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
             <input required placeholder="Country *" value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
             <input placeholder="Website URL" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
@@ -348,6 +411,7 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
               <button onClick={() => setSelectedBuyer(null)}><X className="h-5 w-5" /></button>
             </div>
 
+            {errorMsg && <div role="alert" className="text-sm text-rose-700">{errorMsg}</div>}
             <div className="flex gap-2">
               {isAdmin && <button onClick={() => void handleVerify(selectedBuyer.id)} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">
                 Run Verification
@@ -362,6 +426,9 @@ export function BuyersCrmPage({ mode = 'crm' }: { mode?: 'crm' | 'verification' 
               <div><strong>Phone:</strong> {selectedBuyer.publicPhone || 'N/A'}</div>
               <div><strong>Website:</strong> {selectedBuyer.website || 'N/A'}</div>
               <div><strong>Verification:</strong> {selectedBuyer.verificationStatus} {selectedBuyer.verificationNotes ? `(${selectedBuyer.verificationNotes})` : ''}</div>
+              {selectedBuyer.rawExtractedData?.classification?.evidence && (
+                <div><strong>Discovery assessment</strong> {selectedBuyer.rawExtractedData.classification.evidence}</div>
+              )}
               <div><strong>Source URL:</strong> {selectedBuyer.sourceUrl || 'Manual/CSV'}</div>
             </div>
 
