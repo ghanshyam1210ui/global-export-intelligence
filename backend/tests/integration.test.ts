@@ -112,6 +112,7 @@ describe('GEI Live PostgreSQL, Redis, Auth, CRM & Report Integration Tests', () 
         businessEmail: 'import@qa-spices-test.example',
         buyerType: 'IMPORTER',
         productsHandled: ['Organic Turmeric'],
+        tags: ['priority'],
       });
     expect(createRes.status).toBe(201);
     createdBuyerId = createRes.body.data.id as string;
@@ -139,6 +140,36 @@ describe('GEI Live PostgreSQL, Redis, Auth, CRM & Report Integration Tests', () 
       .get('/api/buyers/export/csv')
     expect(csvRes.status).toBe(200);
     expect(csvRes.text).toContain('QA Test Spices GmbH');
+  });
+
+  it('lets members update private favorites without changing tags or shared buyer data', async () => {
+    const patch = () => agent.patch('/api/buyers/' + createdBuyerId).set('Origin', 'http://localhost:5173');
+    const favorite = await patch().send({ isFavorite: true });
+    expect(favorite.status).toBe(200);
+    expect(favorite.body.data).toMatchObject({
+      productsHandled: ['Organic Turmeric'],
+      crm: { isFavorite: true, tags: ['priority'] },
+    });
+    expect((await patch().send({ companyName: 'Unauthorized edit' })).status).toBe(403);
+  });
+
+  it('preserves a scheduled workflow and its options when renamed', async () => {
+    const options = {
+      keywords: ['organic'], schedule: 'WEEKLY', maxBuyersPerRun: 4, runAIAnalysis: false, generateReport: false,
+    };
+    const created = await agent.post('/api/automations').set('Origin', 'http://localhost:5173')
+      .send({ name: 'QA weekly', productName: 'Turmeric', targetCountry: 'Germany', ...options });
+    expect(created.status).toBe(201);
+    const path = '/api/automations/' + created.body.data.id;
+    try {
+      const updated = await agent.patch(path).set('Origin', 'http://localhost:5173').send({ name: 'QA renamed' });
+      expect(updated.status).toBe(200);
+      expect(updated.body.data).toMatchObject({
+        ...options, name: 'QA renamed', cronExpression: created.body.data.cronExpression,
+      });
+    } finally {
+      await agent.delete(path).set('Origin', 'http://localhost:5173').expect(200);
+    }
   });
 
   it('returns live PostgreSQL metrics on /api/dashboard/overview and sourced market intelligence', async () => {

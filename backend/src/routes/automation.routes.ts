@@ -8,7 +8,7 @@ import { enqueueAutomationRun, scheduleToCron, syncAutomationSchedule } from '..
 
 const router = Router();
 
-const automationCreateSchema = z.object({
+const automationFields = z.object({
   name: z.string().min(2).max(150),
   productName: z.string().trim().min(2).max(150),
   productCategory: z.string().max(120).optional(),
@@ -18,14 +18,22 @@ const automationCreateSchema = z.object({
     .enum(['IMPORTER', 'WHOLESALER', 'DISTRIBUTOR', 'RETAILER', 'MANUFACTURER', 'TRADING_COMPANY', 'PROCUREMENT_COMPANY'])
     .optional(),
   industry: z.string().max(120).optional(),
-  keywords: z.array(z.string()).default([]),
-  schedule: z.enum(['MANUAL', 'DAILY', 'WEEKLY', 'MONTHLY']).default('MANUAL'),
-  maxBuyersPerRun: z.number().int().min(1).max(30).default(15),
-  runAIAnalysis: z.boolean().default(true),
-  generateReport: z.boolean().default(true),
+  keywords: z.array(z.string()),
+  schedule: z.enum(['MANUAL', 'DAILY', 'WEEKLY', 'MONTHLY']),
+  maxBuyersPerRun: z.number().int().min(1).max(30),
+  runAIAnalysis: z.boolean(),
+  generateReport: z.boolean(),
 });
 
-const automationUpdateSchema = automationCreateSchema.partial();
+// Apply defaults only on creation. PATCH must preserve omitted fields.
+const automationCreateSchema = automationFields.extend({
+  keywords: automationFields.shape.keywords.default([]),
+  schedule: automationFields.shape.schedule.default('MANUAL'),
+  maxBuyersPerRun: automationFields.shape.maxBuyersPerRun.default(15),
+  runAIAnalysis: automationFields.shape.runAIAnalysis.default(true),
+  generateReport: automationFields.shape.generateReport.default(true),
+});
+const automationUpdateSchema = automationFields.partial();
 
 router.get('/', requireAuth, async (req, res) => {
   const automations = await prisma.automation.findMany({

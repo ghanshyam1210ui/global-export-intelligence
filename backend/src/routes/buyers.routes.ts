@@ -17,21 +17,27 @@ import { analyzeBuyerWithGemini } from '../services/ai.service.js';
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
-const buyerCreateSchema = z.object({
+const buyerFields = z.object({
   companyName: z.string().min(2).max(200), website: z.string().max(500).optional().nullable(),
   country: z.string().min(2).max(100), city: z.string().max(100).optional().nullable(),
   address: z.string().max(300).optional().nullable(), businessCategory: z.string().max(120).optional().nullable(),
   industry: z.string().max(120).optional().nullable(),
-  buyerType: z.enum(['IMPORTER', 'WHOLESALER', 'DISTRIBUTOR', 'RETAILER', 'MANUFACTURER', 'TRADING_COMPANY', 'PROCUREMENT_COMPANY']).default('IMPORTER'),
-  productsHandled: z.array(z.string()).default([]), businessEmail: z.string().max(255).optional().nullable(),
+  buyerType: z.enum(['IMPORTER', 'WHOLESALER', 'DISTRIBUTOR', 'RETAILER', 'MANUFACTURER', 'TRADING_COMPANY', 'PROCUREMENT_COMPANY']),
+  productsHandled: z.array(z.string()), businessEmail: z.string().max(255).optional().nullable(),
   publicPhone: z.string().max(60).optional().nullable(), contactPerson: z.string().max(150).optional().nullable(),
   jobTitle: z.string().max(150).optional().nullable(), linkedinUrl: z.string().max(500).optional().nullable(),
-  sourceUrl: z.string().max(500).optional().nullable(), tags: z.array(z.string()).default([]),
+  sourceUrl: z.string().max(500).optional().nullable(), tags: z.array(z.string()),
   segment: z.string().max(100).optional().nullable(), isFavorite: z.boolean().optional(),
   followUpStatus: z.enum(['NONE', 'NEEDED', 'SCHEDULED', 'IN_PROGRESS', 'COMPLETED']).optional(),
   followUpDate: z.string().datetime().optional().nullable(),
 });
-const buyerUpdateSchema = buyerCreateSchema.partial().extend({
+// Apply defaults only on creation. PATCH must preserve omitted fields.
+const buyerCreateSchema = buyerFields.extend({
+  buyerType: buyerFields.shape.buyerType.default('IMPORTER'),
+  productsHandled: buyerFields.shape.productsHandled.default([]),
+  tags: buyerFields.shape.tags.default([]),
+});
+const buyerUpdateSchema = buyerFields.partial().extend({
   verificationStatus: z.enum(['PENDING', 'VERIFIED', 'PARTIALLY_VERIFIED', 'UNVERIFIED', 'REJECTED']).optional(),
 });
 const crmUpdateSchema = z.object({
