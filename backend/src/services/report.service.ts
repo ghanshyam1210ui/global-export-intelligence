@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import PDFDocument from 'pdfkit';
@@ -252,7 +253,7 @@ export async function generateReport(input: GenerateReportInput) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const title = input.title?.trim() || `${input.reportType.replace(/_/g, ' ')} Report`;
   const ext = input.format.toLowerCase();
-  const fileName = `GEI_${input.reportType}_${timestamp}.${ext}`;
+  const fileName = `GEI_${input.reportType}_${timestamp}_${randomUUID()}.${ext}`;
   const filePath = path.join(dir, fileName);
 
   const dataset = await fetchReportDataset(input);

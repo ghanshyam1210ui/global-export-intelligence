@@ -110,6 +110,10 @@ export const SOCIAL_AND_MARKETPLACE_DOMAINS = new Set([
   'pinterest.com',
   'tiktok.com',
   'amazon.com',
+  'amazon.ca',
+  'amazon.co.uk',
+  'ebay.co.uk',
+  'upwork.com',
   'ebay.com',
   'etsy.com',
   'walmart.com',
@@ -277,7 +281,7 @@ export function mapEntityToBuyerType(
   }
 }
 
-const IMPORT_ACTIVITY_EVIDENCE = /\b(?:imports|imported|importing|import\s+(?:into|to|from|of)|import\s+activity|import\s+shipments|import\s+records|importer\s+of|importers\s+of|customs\s+records|bill\s+of\s+lading)\b/i;
+const IMPORT_ACTIVITY_EVIDENCE = /\b(?:we\s+(?:directly\s+)?import|imports|imported|importing|import\s+(?:into|to|from|of)|import\s+activity|import\s+shipments|import\s+records|importer\s+of|importers\s+of|customs\s+records|bill\s+of\s+lading)\b/i;
 const PROCUREMENT_ACTIVITY_EVIDENCE = /\b(?:buy|buys|buying|purchase|purchases|purchasing|procurement|sourcing|supplier onboarding|vendor registration|rfq|request for quote|category buyer|wholesale buyer|seeking suppliers|looking for suppliers|tender)\b/i;
 
 const PRIMARY_LOCATION_COUNTRIES: Record<string, { label: string; aliases: string[] }> = {
@@ -334,14 +338,18 @@ function containsTargetCountry(segment: string, targetCountry: string): boolean 
 }
 
 function getEvidenceSentences(sourceEvidence: string): string[] {
-  return sourceEvidence.split(/[\n.!?;]+/).map((sentence) => sentence.trim()).filter(Boolean);
+  return sourceEvidence
+    .replace(/\bU\.S\.A\./gi, 'USA')
+    .replace(/\bU\.S\./gi, 'US')
+    .replace(/\bU\.K\./gi, 'UK')
+    .split(/[\n.!?;]+/).map((sentence) => sentence.trim()).filter(Boolean);
 }
 
 function productMatchCount(sentence: string, productName: string): number {
   const normalized = ' ' + canonicalizeEvidence(sentence) + ' ';
   const productTerms = canonicalizeEvidence(productName).split(' ').filter((term) => term.length >= 3 && !['indian', 'india', 'made', 'from', 'the', 'and'].includes(term));
   const exactMatches = productTerms.filter((term) => normalized.includes(' ' + term + ' ')).length;
-  const isCottonBagProduct = /\b(?:cotton|canvas|tote|bag|bags|shopping bag|reusable bag|promotional bag)\b/i.test(productName);
+  const isCottonBagProduct = isBagProduct(productName);
   if (!isCottonBagProduct) return exactMatches;
 
   // Grouped, bounded synonyms allow common bag terminology while requiring
@@ -362,6 +370,7 @@ export function hasExplicitImportActivityEvidence(sourceEvidence: string, produc
   if (terms.length === 0) return false;
   return getEvidenceSentences(sourceEvidence).some((sentence) =>
     IMPORT_ACTIVITY_EVIDENCE.test(sentence) &&
+    !/\b(?:never|not|no longer|don't|doesn't)\s+(?:directly\s+)?import\b/i.test(sentence) &&
     productMatchCount(sentence, productName) >= Math.min(2, terms.length) &&
     containsTargetCountry(sentence, targetCountry),
   );
@@ -612,8 +621,19 @@ export async function classifySearchCandidatesBatch(
         throw new Error('Gemini returned invalid JSON during candidate classification');
       }
 
-      const validated = classificationBatchResponseSchema.parse(parsedJson);
-      const returnedByIndex = new Map(validated.results.map((r) => [r.index, r]));
+      // A malformed result must not invalidate other sources in this batch.
+      const { results } = z.object({ results: z.array(z.unknown()) }).parse(parsedJson);
+      const returnedByIndex = new Map<number, z.infer<typeof classifiedCandidateItemSchema>>();
+      const seen = new Set<number>();
+      for (const raw of results) {
+        const candidate = z.object({ index: z.number().int() }).safeParse(raw);
+        if (!candidate.success) continue;
+        const index = candidate.data.index;
+        const parsed = classifiedCandidateItemSchema.safeParse(raw);
+        if (!parsed.success || seen.has(index)) returnedByIndex.delete(index);
+        else returnedByIndex.set(index, parsed.data);
+        seen.add(index);
+      }
 
       for (const item of batch) {
         const res = returnedByIndex.get(item.index);
@@ -621,7 +641,7 @@ export async function classifySearchCandidatesBatch(
           failures.push({
             sourceUrl: item.sourceUrl,
             title: item.title,
-            error: 'Classification output omitted this search result.',
+            error: seen.has(item.index) ? 'Invalid or duplicate classification for this source.' : 'Classification output omitted this search result.',
           });
           continue;
         }
@@ -685,6 +705,8 @@ SECURITY & GROUNDING RULES (MANDATORY):
 6. When Preferred Buyer Type is IMPORTER, explicit company-specific import activity is mandatory. A retailer that merely lists, sells, carries, or stocks tote bags is NOT an importer unless the source explicitly shows that the company imports goods. Do not infer importer status from its size, brand reputation, product catalogue, store locations, or the fact that products are sold in the United States.
 7. Do NOT penalize or reject a genuine importer/buyer merely because an email address or phone number is missing from the snippet or page.
 8. Do NOT treat product category or search keywords as proof that a company is a buyer.
+9. Return exactly one result per supplied index. Copy the original numeric index unchanged, including when the first index is greater than zero.
+10. A company with explicit product-specific procurement in the target country but no import evidence can be POTENTIAL_BUYER for manual review. Keep its actual entity type. A listing alone is insufficient.
 
 Target Export Query:
 - Product: ${context.productName}

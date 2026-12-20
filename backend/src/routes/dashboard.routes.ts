@@ -1,3 +1,4 @@
+import { summarizeSearch } from '../utils/discovery-summary.js';
 import { Router } from 'express';
 import { prisma } from '../config/prisma.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -53,7 +54,7 @@ router.get('/overview', requireAuth, async (req, res) => {
     metrics: { totalBuyers: verifiedBuyers, verifiedBuyers, pendingVerification, highQualityBuyers, unreadNotifications, myCrmBuyers, marketOpportunityCount },
     countryDistribution: countryGroup.map((row) => ({ country: row.country, count: row._count.id })),
     industryDistribution: industryGroup.map((row) => ({ industry: row.industry || 'Unspecified', count: row._count.id })),
-    recentSearches, recentAutomationRuns, emailStats, recentReports,
+    recentSearches: recentSearches.map(summarizeSearch), recentAutomationRuns, emailStats, recentReports,
   } });
 });
 

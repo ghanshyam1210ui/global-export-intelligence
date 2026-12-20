@@ -75,6 +75,31 @@ describe('GEI Live PostgreSQL, Redis, Auth, CRM & Report Integration Tests', () 
     expect(adminDenied.status).toBe(403);
   });
 
+  it('returns counts without provider diagnostics in member history and overview', async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: testEmail } });
+    const row = await prisma.discoverySearch.create({ data: {
+      userId: user.id, productName: 'Test product', targetCountry: 'United States', resultsCount: 2,
+      diagnostics: { final: { qualified: 0, potential: 2 }, queries: [{ query: 'internal' }] },
+    } });
+    try {
+      const history = await agent.get('/api/discovery/history');
+      const overview = await agent.get('/api/dashboard/overview');
+      for (const search of [history.body.data[0], overview.body.data.recentSearches[0]]) {
+        expect(search).toMatchObject({ id: row.id, resultsCount: 2, qualifiedCount: 0, potentialCount: 2 });
+        expect(search).not.toHaveProperty('diagnostics');
+      }
+    } finally {
+      await prisma.discoverySearch.delete({ where: { id: row.id } });
+    }
+  });
+
+  it('rejects invalid pagination, status and blank search terms before calling external services', async () => {
+    expect((await agent.get('/api/buyers?page=invalid')).status).toBe(400);
+    expect((await agent.get('/api/buyers?verificationStatus=INVALID')).status).toBe(400);
+    expect((await agent.post('/api/discovery/search').set('Origin', 'http://localhost:5173')
+      .send({ productName: '  ', targetCountry: 'US' })).status).toBe(400);
+  });
+
   it('performs full Buyer CRM CRUD, duplicate detection, and notes in PostgreSQL', async () => {
     const createRes = await agent
       .post('/api/buyers')
@@ -148,6 +173,22 @@ describe('GEI Live PostgreSQL, Redis, Auth, CRM & Report Integration Tests', () 
       const dl = await agent
         .get(`/api/reports/${reportId}/download`)
       expect(dl.status).toBe(200);
+    }
+  });
+
+  it('keeps a member’s pending CRM, reports and notes private from another member', async () => {
+    const other = request.agent(app);
+    const email = 'other_' + testEmail;
+    const register = await other.post('/api/auth/register').send({
+      email, fullName: 'Second QA Member', password: 'StrongPassword123!',
+    });
+    expect(register.status).toBe(201);
+    try {
+      expect((await other.get('/api/buyers/' + createdBuyerId)).status).toBe(404);
+      expect((await other.get('/api/reports/' + createdReportIds[0] + '/download')).status).toBe(404);
+      expect((await other.get('/api/reports')).body.data).toHaveLength(0);
+    } finally {
+      await prisma.user.deleteMany({ where: { email } });
     }
   });
 

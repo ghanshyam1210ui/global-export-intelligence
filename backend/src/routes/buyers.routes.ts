@@ -3,7 +3,7 @@ import multer from 'multer';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import { z } from 'zod';
-import type { BuyerType, FollowUpStatus, Prisma, VerificationStatus } from '@prisma/client';
+import type { FollowUpStatus, Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
@@ -63,8 +63,12 @@ function csvSafe(value: unknown): string | number {
 
 router.get('/', requireAuth, async (req, res) => {
   const userId = req.user!.id;
-  const page = Math.max(1, Number(req.query.page ?? 1));
-  const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize ?? 25)));
+  const { page, pageSize, buyerType, verificationStatus } = z.object({
+    page: z.coerce.number().int().min(1).max(1000000).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(25),
+    buyerType: buyerCreateSchema.shape.buyerType.unwrap().optional(),
+    verificationStatus: buyerUpdateSchema.shape.verificationStatus,
+  }).parse(req.query);
   const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
   const country = typeof req.query.country === 'string' ? req.query.country.trim() : '';
   const industry = typeof req.query.industry === 'string' ? req.query.industry.trim() : '';
@@ -78,17 +82,14 @@ router.get('/', requireAuth, async (req, res) => {
   ] });
   if (country) (where.AND as Prisma.BuyerWhereInput[]).push({ country: { contains: country, mode: 'insensitive' } });
   if (industry) (where.AND as Prisma.BuyerWhereInput[]).push({ industry: { contains: industry, mode: 'insensitive' } });
-  if (typeof req.query.buyerType === 'string') (where.AND as Prisma.BuyerWhereInput[]).push({ buyerType: req.query.buyerType as BuyerType });
-  if (typeof req.query.verificationStatus === 'string') {
-    const status = req.query.verificationStatus as VerificationStatus;
-    (where.AND as Prisma.BuyerWhereInput[]).push({ verificationStatus: status });
-  }
+  if (buyerType) (where.AND as Prisma.BuyerWhereInput[]).push({ buyerType });
+  if (verificationStatus) (where.AND as Prisma.BuyerWhereInput[]).push({ verificationStatus });
   if (favoriteOnly) (where.AND as Prisma.BuyerWhereInput[]).push({ crmProfiles: { some: { userId, isFavorite: true } } });
   const sortField = ['createdAt', 'companyName', 'country', 'verificationStatus'].includes(String(req.query.sortBy)) ? String(req.query.sortBy) : 'createdAt';
   const sortOrder = req.query.sortOrder === 'asc' ? 'asc' : 'desc';
   const [total, rows] = await Promise.all([
     prisma.buyer.count({ where }),
-    prisma.buyer.findMany({ where, orderBy: { [sortField]: sortOrder }, skip: (page - 1) * pageSize, take: pageSize,
+    prisma.buyer.findMany({ where, orderBy: [{ [sortField]: sortOrder }, { id: 'asc' }], skip: (page - 1) * pageSize, take: pageSize,
       include: {
         crmProfiles: { where: { userId }, take: 1 },
         notes: { where: { userId }, orderBy: { createdAt: 'desc' }, take: 5 },
@@ -134,7 +135,12 @@ router.get('/export/csv', requireAuth, async (req, res) => {
 
 router.post('/import/csv', requireAuth, requireRole('ADMIN', 'MEMBER'), upload.single('file'), async (req, res) => {
   if (!req.file) throw new BadRequestError('CSV file is required');
-  const records = parse(req.file.buffer.toString('utf-8'), { columns: true, skip_empty_lines: true, trim: true }) as Array<Record<string, string>>;
+  let records: Array<Record<string, string>>;
+  try {
+    records = parse(req.file.buffer.toString('utf-8'), { bom: true, columns: true, skip_empty_lines: true, trim: true });
+  } catch {
+    throw new BadRequestError('Invalid CSV. Check column counts and quotation marks.');
+  }
   let imported = 0; let duplicates = 0; let skipped = 0;
   for (const row of records) {
     const companyName = (row.companyName || row['Company Name'] || row.company || '').trim();
@@ -273,8 +279,9 @@ router.post('/bulk', requireAuth, requireRole('ADMIN', 'MEMBER'), validateBody(b
   const { ids, action, value } = req.body as z.infer<typeof bulkActionSchema>;
   if (action === 'VERIFY') {
     if (req.user!.role !== 'ADMIN') throw new ForbiddenError('Only administrators can verify shared buyers');
+    if (ids.length > 20) throw new BadRequestError('Select up to 20 records per verification batch.');
     const reports = [];
-    for (const id of ids.slice(0, 20)) reports.push(await verifyBuyerRecord(id, req.user!.id));
+    for (const id of ids) reports.push(await verifyBuyerRecord(id, req.user!.id));
     return res.json({ success: true, data: { affected: reports.length, reports } });
   }
   if (action === 'DELETE') {

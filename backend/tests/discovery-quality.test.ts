@@ -155,8 +155,38 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(res.qualifiedBuyers[0].buyer.businessEmail).toBeNull();
     expect(res.qualifiedBuyers[0].buyer.verificationStatus).toBe('PENDING');
     expect(res.search.resultsCount).toBe(2);
+    expect(mockNotificationCreate.mock.calls[0][0].data.message).toContain('1 qualified and 1 awaiting review');
     expect(res.counts.rawSearchResults).toBe(6);
     expect(res.counts.totalSavedBuyers).toBe(2);
+  });
+
+  it('reserves the company limit for credible leads after directory and supplier filtering', async () => {
+    const links = ['https://www.thomasnet.com/suppliers', 'https://www.amazon.ca/bags',
+      'https://www.seair.co.in/data', 'https://totebagfactory.com', 'https://guide.example/blog/bags',
+      'https://windycity.example'];
+    let index = 0;
+    fetchSpy.mockImplementation(async () => {
+      const link = links[index++];
+      const snippet = link === links[5] ? 'We import cotton tote bags into the U.S. market.' : 'Cotton bags';
+      return Response.json({ organic: [{ title: 'Cotton bags', link, snippet }] });
+    });
+    mockSafeFetchPublicUrl.mockImplementation(async () => htmlRes('We import cotton tote bags into the U.S. market.'));
+    mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify({ results: [{
+      index: 0, companyName: 'Windy City', officialWebsite: links[5], entityType: 'IMPORTER',
+      buyerSuitability: 'BUYER', confidenceScore: 89, evidence: 'Imports cotton totes.',
+    }] }) });
+    const result = await runBuyerDiscovery({ productName: 'Indian Cotton Tote Bags', targetCountry: 'USA',
+      targetCity: 'Chicago', industry: 'Promotional Packaging', maxResults: 1, userId: 'user_1' });
+    expect(result.diagnostics.fetchedPages).toBe(1);
+    expect(result.qualifiedBuyers[0].buyer.sourceUrl).toBe(links[5]);
+    expect(result.qualifiedBuyers[0].buyer.city).toBeNull();
+    expect(result.excludedCandidates).toHaveLength(4);
+    expect(result.classificationFailures).toEqual([]);
+  });
+
+  it('does not use bag synonyms for unrelated cotton products', () => {
+    expect(hasExplicitImportActivityEvidence('We import cotton tote bags into the U.S. market.', 'Cotton fabric', 'USA')).toBe(false);
+    expect(hasExplicitImportActivityEvidence('We do not import cotton bags into the USA.', 'Cotton bags', 'USA')).toBe(false);
   });
 
   it('persists licensed US shipment matches as pending-verification importers without fabricating website or contact details', async () => {
@@ -311,6 +341,21 @@ describe('Buyer Discovery Quality Pipeline', () => {
     expect(res.duplicatesCount).toBe(1);
     expect(mockBuyerCreate).not.toHaveBeenCalled();
     expect(mockBuyerCRMUpsert).toHaveBeenCalledWith(expect.objectContaining({ where: { userId_buyerId: { userId: 'user_2', buyerId: 'existing_1' } } }));
+  });
+
+  it('retains valid nonzero indexes while rejecting invalid and duplicate AI results', async () => {
+    const entry = { index: 8, companyName: 'Sample Test', officialWebsite: null, entityType: 'IMPORTER',
+      buyerSuitability: 'BUYER', confidenceScore: 85, evidence: 'Imports cotton bags.' };
+    mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify({ results: [
+      entry, { ...entry, index: 9, confidenceScore: 999 }, { ...entry, index: 10 }, { ...entry, index: 10 },
+    ] }) });
+    const result = await classifySearchCandidatesBatch([8, 9, 10].map(index => ({
+      index, title: 'Supplier', sourceUrl: 'https://company' + index + '.example', snippet: '',
+      pageTitle: null, pageDescription: null, pageTextExcerpt: null, siteName: null,
+      isKnownDirectoryHost: false, isKnownDataProviderHost: false,
+    })), { productName: 'Cotton bags', targetCountry: 'USA' });
+    expect([...result.classified.keys()]).toEqual([8]);
+    expect(result.failures).toHaveLength(2);
   });
 
   it('retries a transient Gemini 503 and classifies the batch when service recovers', async () => {

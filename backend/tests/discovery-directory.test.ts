@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   isBuyerDirectoryCategoryUrl,
   parseBuyerDirectoryListingHtml,
@@ -6,6 +6,12 @@ import {
 import { isBagProduct, isKnownSupplierHost } from '../src/services/discovery-classifier.service.js';
 
 describe('B2B directory RFQ extraction', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-20T15:30:00Z'));
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
   const directoryUrl = 'https://www.exporthub.com/importers/cotton-shopping-bag/';
 
   it('recognizes product-specific buyer/importer directory category pages', () => {
@@ -54,6 +60,17 @@ describe('B2B directory RFQ extraction', () => {
       sourceUrl: 'https://www.exporthub.com/rfq_detail.html?id=chicago-1',
     });
     expect(leads[0].requirement).toContain('5,000 pieces');
+  });
+
+  it('keeps the whole expiry day and recognizes full destination names across adjacent fields', () => {
+    const html = '<article><a href="/lead/1">Buying cotton tote bags</a>' +
+      '<p>Country: Germany</p><p>Import To: United States</p>' +
+      '<p>Posted Date: 18 Dec 2026</p><p>Expire Date: 20 Dec 2026</p></article>';
+    const parse = (source: string) => parseBuyerDirectoryListingHtml(source, directoryUrl, 'Cotton tote bags', 'USA');
+    expect(parse(html)[0]).toMatchObject({ postedAt: '2026-12-18', expiresAt: '2026-12-20' });
+    expect(parse(html.replace('20 Dec', '19 Dec'))).toHaveLength(0);
+    expect(parse(html.replace('18 Dec', '21 Dec'))).toHaveLength(0);
+    expect(parse(html.replace('United States', 'United Kingdom'))).toHaveLength(0);
   });
 
   it('filters directories by target country and avoids known supplier websites', () => {

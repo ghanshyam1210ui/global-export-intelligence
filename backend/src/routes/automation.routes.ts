@@ -10,10 +10,10 @@ const router = Router();
 
 const automationCreateSchema = z.object({
   name: z.string().min(2).max(150),
-  productName: z.string().min(2).max(150),
+  productName: z.string().trim().min(2).max(150),
   productCategory: z.string().max(120).optional(),
-  targetCountry: z.string().min(2).max(100),
-  targetCity: z.string().max(100).optional(),
+  targetCountry: z.string().trim().min(2).max(100),
+  targetCity: z.string().trim().max(100).optional(),
   buyerType: z
     .enum(['IMPORTER', 'WHOLESALER', 'DISTRIBUTOR', 'RETAILER', 'MANUFACTURER', 'TRADING_COMPANY', 'PROCUREMENT_COMPANY'])
     .optional(),

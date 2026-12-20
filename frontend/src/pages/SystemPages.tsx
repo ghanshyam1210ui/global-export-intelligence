@@ -104,21 +104,33 @@ export function IntegrationsPage() {
   }, []);
 
   const testConnection = async (providerKey: string) => {
-    const res = await apiRequest<{ providerKey: string; ok: boolean; message: string }>(`/integrations/${providerKey}/test`, {
-      method: 'POST',
-    });
-    setTestResult(`${res.providerKey}: ${res.message}`);
-    void load();
+    try {
+      const res = await apiRequest<{ providerKey: string; ok: boolean; message: string }>(`/integrations/${providerKey}/test`, {
+        method: 'POST',
+      });
+      setTestResult(`${res.providerKey}: ${res.message}`);
+      void load();
+    } catch (err) {
+      setTestResult(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   const connectGmail = async () => {
-    const res = await apiRequest<{ url: string }>('/integrations/gmail/auth-url');
-    window.location.href = res.url;
+    try {
+      const res = await apiRequest<{ url: string }>('/integrations/gmail/auth-url');
+      window.location.href = res.url;
+    } catch (err) {
+      setTestResult(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   const disconnectGmail = async () => {
-    await apiRequest('/integrations/gmail/disconnect', { method: 'POST' });
-    void load();
+    try {
+      await apiRequest('/integrations/gmail/disconnect', { method: 'POST' });
+      void load();
+    } catch (err) {
+      setTestResult(err instanceof Error ? err.message : 'Request failed. Please retry.');
+    }
   };
 
   return (
@@ -151,6 +163,11 @@ export function IntegrationsPage() {
               </div>
             </div>
 
+            {item.providerKey !== 'gmail_oauth' && (
+              <p className="text-xs text-slate-500">{item.lastTestedAt
+                ? 'Last check ' + new Date(item.lastTestedAt).toLocaleString()
+                : 'No connection check recorded'}</p>
+            )}
             {item.gmailAccount?.isConnected && (
               <div className="text-xs text-emerald-700">Connected account: {item.gmailAccount.emailAddress}</div>
             )}

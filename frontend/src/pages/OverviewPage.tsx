@@ -139,7 +139,7 @@ export function OverviewPage() {
                     <div className="text-xs text-slate-500">{s.targetCountry}</div>
                   </div>
                   <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
-                    {s.resultsCount} buyers
+                    {s.resultsCount} saved
                   </span>
                 </li>
               ))}
