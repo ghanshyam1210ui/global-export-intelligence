@@ -639,8 +639,8 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                         {lead.companyName && <span>Company: {lead.companyName}</span>}
                         {!lead.companyName && <span>Company: Not publicly disclosed</span>}
                         {lead.quantity && <span>Quantity: {lead.quantity}</span>}
-                        <span>Posted: {new Date(lead.postedAt).toLocaleDateString()}</span>
-                        {lead.expiresAt && <span>Expires: {new Date(lead.expiresAt).toLocaleDateString()}</span>}
+                        <span>Posted: {new Date(lead.postedAt).toLocaleDateString(undefined, { timeZone: 'UTC' })}</span>
+                        {lead.expiresAt && <span>Expires: {new Date(lead.expiresAt).toLocaleDateString(undefined, { timeZone: 'UTC' })}</span>}
                       </div>
                       <p className="line-clamp-3 text-slate-700">{lead.requirement}</p>
                       <div className="text-[11px] text-slate-400">Source: {lead.sourceDirectory} · RFQ is unverified until independently confirmed.</div>
