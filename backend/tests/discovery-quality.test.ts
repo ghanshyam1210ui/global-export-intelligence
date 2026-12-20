@@ -76,6 +76,7 @@ import {
   buildSearchQueries,
   buildSerperLocation,
   extractCompanyMetadataFromUrl,
+  extractPublicContacts,
   hasExplicitCompanyCityEvidence,
   resolveCountryCode,
   resolveOfficialWebsite,
@@ -109,6 +110,43 @@ describe('Buyer Discovery Quality Pipeline', () => {
     });
     Object.assign(env as unknown as Record<string, unknown>, { IMPORTYETI_API_KEY: '', IMPORTYETI_ENABLED: false });
     Object.assign(integrationAvailability as unknown as Record<string, unknown>, { importyeti: false });
+  });
+
+  it('uses only same-origin contact pages and records the actual contact source', async () => {
+    mockSafeFetchPublicUrl.mockResolvedValueOnce(htmlRes(
+      '<a href="https://elsewhere.test/contact">External</a><a href="/contact?from=menu">Contact</a><a href="/contact#map">Map</a>',
+    )).mockResolvedValueOnce(htmlRes(
+      '<address>Chicago, IL 60601</address><p>Phone: +1 312 555 0101</p><a href="mailto:hello@cotton.test">Email</a>',
+    ));
+    const data = await extractPublicContacts('https://cotton.test/');
+    expect(mockSafeFetchPublicUrl).toHaveBeenCalledTimes(2);
+    expect(data.emailSource).toBe('https://cotton.test/contact');
+    expect(data.phoneSource).toBe(data.emailSource);
+    expect(data.phones).toEqual(['+1 312 555 0101']);
+    expect(data.emails).toEqual(['hello@cotton.test']);
+    expect(data.locationText).toContain('Chicago');
+  });
+
+  it('stops an unconfirmed city result before CRM writes even if a shipment goes to Chicago', async () => {
+    const input = { productName: 'Indian Cotton Tote Bags', targetCountry: 'USA', targetCity: 'Chicago',
+      buyerType: 'IMPORTER' as const, cityOnly: true, userId: 'user_1' };
+    const queries = buildSearchQueries(input);
+    expect(queries).toHaveLength(6);
+    expect(queries.every(query => query.includes('Chicago'))).toBe(true);
+    const text = 'We import cotton tote bags into the USA and ship to Chicago. Our office is based in Syracuse.';
+    fetchSpy.mockImplementation(async () => new Response(JSON.stringify({ organic: [
+      { title: 'Cotton Trading', link: 'https://cotton.test/', snippet: text },
+    ] })));
+    mockSafeFetchPublicUrl.mockImplementation(async () => htmlRes(text));
+    mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify({ results: [{
+      index: 0, companyName: 'Cotton Trading', officialWebsite: 'https://cotton.test/', entityType: 'IMPORTER',
+      buyerSuitability: 'BUYER', confidenceScore: 95, evidence: text, publicInfo: [], missingInfo: [], isGenericOrArticlePage: false,
+    }] }) });
+    const result = await runBuyerDiscovery(input);
+    expect(result.excludedCandidates[0].exclusionReason).toContain('location in Chicago');
+    expect(result.buyers).toHaveLength(0);
+    expect(mockBuyerCreate).not.toHaveBeenCalled();
+    expect(mockBuyerCRMUpsert).not.toHaveBeenCalled();
   });
 
   it('qualifies genuine importers and potential distributors (even without email/phone), excludes non-buyers, and records accurate history counts', async () => {

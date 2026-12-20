@@ -7,7 +7,7 @@ import { checkRedisConnection } from '../config/redis.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { recordAuditLog } from '../middleware/audit.js';
-import { consumeGmailOAuthState, getGmailAuthUrl, handleGmailCallback } from '../services/gmail.service.js';
+import { checkMailbox, consumeGmailOAuthState, getGmailAuthUrl, handleGmailCallback } from '../services/gmail.service.js';
 import { ForbiddenError, NotFoundError } from '../utils/errors.js';
 
 const router = Router();
@@ -111,12 +111,18 @@ router.post('/integrations/:providerKey/test', requireAuth, requireRole('ADMIN',
     }
   } else if (providerKey === 'gmail_oauth') {
     const conn = await prisma.gmailConnection.findUnique({ where: { userId: req.user!.id } });
-    ok = Boolean(integrationAvailability.gmail && conn?.isConnected);
-    message = !integrationAvailability.gmail
-      ? 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not configured'
-      : conn?.isConnected
-        ? `Connected as ${conn.emailAddress}`
-        : 'OAuth configured, awaiting user Gmail connection';
+    if (!integrationAvailability.gmail) {
+      message = 'Gmail OAuth configuration is incomplete.';
+    } else if (!conn?.isConnected) {
+      message = 'Connect your Gmail account first.';
+    } else {
+      try {
+        ok = await checkMailbox(conn);
+        message = ok ? 'Google confirmed the linked account. No email was sent.' : 'The linked Google account does not match. Reconnect Gmail.';
+      } catch {
+        message = 'Google could not confirm the linked account. Retry or reconnect Gmail.';
+      }
+    }
   } else if (providerKey === 'web_discovery') {
     ok = true;
     message = 'Public web discovery provider ready';

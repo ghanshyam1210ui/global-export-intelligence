@@ -35,6 +35,7 @@ export interface DiscoveryQueryInput {
   productCategory?: string;
   targetCountry: string;
   targetCity?: string;
+  cityOnly?: boolean;
   buyerType?: BuyerType;
   industry?: string;
   keywords?: string[];
@@ -251,7 +252,11 @@ async function readLimitedResponseText(res: Response, maxBytes: number): Promise
   return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf-8');
 }
 
-export async function extractCompanyMetadataFromUrl(url: string): Promise<{
+export async function extractCompanyMetadataFromUrl(url: string, timeoutMs = 8000): Promise<{
+  contactPages?: string[];
+  emailSource?: string;
+  phoneSource?: string;
+  locationText?: string;
   title: string | null;
   siteName: string | null;
   description: string | null;
@@ -268,7 +273,7 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
         'User-Agent': 'Mozilla/5.0 (compatible; GlobalExportIntelligence/1.0)',
         Accept: 'text/html,application/xhtml+xml',
       },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (!res.ok) {
@@ -310,7 +315,21 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
 
     // Strip scripts/styles before extracting contacts and visible text
     $('script, style, noscript').remove();
-    $('p, li, td, br, h1, h2, h3, h4, section, div').after(' ');
+    $('p, li, td, br, h1, h2, h3, h4, section, div, address, footer').after('\n');
+    const contactPages = new Set<string>();
+    const locationText = $('address, footer, [itemprop="address"]').text().replace(/\s+/g, ' ').trim().slice(0, 1200);
+    const base = new URL(url);
+    $('a[href]').each((_, el) => {
+      if (contactPages.size >= 2) return;
+      try {
+        const page = new URL($(el).attr('href')!, base);
+        if (page.origin !== base.origin || page.username || page.password || page.pathname === base.pathname) return;
+        if (!/\/(?:contact(?:[-_]?(?:us|info))?|get-in-touch|locations|our-offices|customer-service)(?:\.html?)?\/?$/i.test(page.pathname)) return;
+        page.search = '';
+        page.hash = '';
+        contactPages.add(page.href);
+      } catch { /* Skip invalid links. */ }
+    });
     const rawBodyText = $('body').text();
 
     const mailtoEmails = $('a[href^="mailto:"]')
@@ -330,8 +349,10 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
     const telPhones = $('a[href^="tel:"]')
       .map((_, el) => $(el).attr('href')?.replace(/^tel:/i, ''))
       .get();
+    const labeledPhones = Array.from(rawBodyText.matchAll(/\b(?:phone|tel(?:ephone)?|call(?: us)?|mobile)\s*[:.]?\s*(\+?\d[\d ().-]{6,23}\d)/gi), match => match[1]);
     const uniquePhones = Array.from(
-      new Set(telPhones.map((p) => cleanPhone(p)).filter((p): p is string => Boolean(p))),
+      new Set([...telPhones, ...labeledPhones].map(p => cleanPhone(p)).filter((p): p is string =>
+        Boolean(p && /^\d{7,15}$/.test(p.replace(/\D/g, ''))))),
     ).slice(0, 3);
 
     const linkedinUrl =
@@ -351,6 +372,10 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
       siteName,
       description,
       pageTextExcerpt,
+      contactPages: [...contactPages],
+      locationText,
+      ...(uniqueEmails.length ? { emailSource: url } : {}),
+      ...(uniquePhones.length ? { phoneSource: url } : {}),
       emails: uniqueEmails,
       phones: uniquePhones,
       linkedinUrl,
@@ -369,6 +394,24 @@ export async function extractCompanyMetadataFromUrl(url: string): Promise<{
       error: err instanceof Error ? err.message : 'Fetch failed',
     };
   }
+}
+
+type WebsiteMetadata = Awaited<ReturnType<typeof extractCompanyMetadataFromUrl>>;
+
+// Follow at most two contact links published on the same origin. Never guess URLs.
+export async function extractPublicContacts(url: string, existing?: WebsiteMetadata, needLocation = false): Promise<WebsiteMetadata> {
+  const initial = existing ?? await extractCompanyMetadataFromUrl(url);
+  if (!initial.contactPages?.length || (!needLocation && initial.emails.length && initial.phones.length)) return initial;
+  const pages = await Promise.all(initial.contactPages.map(link => extractCompanyMetadataFromUrl(link, 3200)));
+  const all = [initial, ...pages];
+  return {
+    ...initial,
+    emails: [...new Set(all.flatMap(page => page.emails))].slice(0, 5),
+    phones: [...new Set(all.flatMap(page => page.phones))].slice(0, 3),
+    emailSource: all.find(page => page.emails.length)?.emailSource,
+    phoneSource: all.find(page => page.phones.length)?.phoneSource,
+    locationText: [initial.locationText, ...pages.flatMap(page => [page.locationText, page.pageTextExcerpt])].filter(Boolean).join(' '),
+  };
 }
 
 const MAX_DISCOVERY_QUERIES = 6;
@@ -600,7 +643,7 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
   const country = input.targetCountry.trim();
   const exclusions = buildExclusionSuffix();
   const localMarket = [city, country].filter(Boolean);
-  const countryMarket = [country].filter(Boolean);
+  const countryMarket = input.cityOnly ? localMarket : [country].filter(Boolean);
   const purchaseIntentTerms = '("buying" OR "purchasing" OR "procurement" OR "sourcing")';
   const decisionMakerTerms =
     '("purchasing manager" OR "sourcing manager" OR "category buyer" OR "procurement manager")';
@@ -680,6 +723,11 @@ export function buildSearchQueries(input: DiscoveryQueryInput): string[] {
     );
   }
 
+  // A shorter local query reaches company profiles missed by procurement jargon.
+  if (city && buyerType === 'IMPORTER' && candidates.length < MAX_DISCOVERY_QUERIES) {
+    candidates.push([productGroup, '("we import" OR "we source" OR "direct importer" OR "imported by")',
+      quotePhrase(city), country, exclusions].join(' '));
+  }
   return Array.from(new Set(candidates)).slice(0, MAX_DISCOVERY_QUERIES);
 }
 
@@ -1099,7 +1147,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
     .slice(0, MAX_DIRECTORY_LISTING_PAGES);
   const directoryLeadGroups = await Promise.all(
     expandableDirectoryPages.map((item) =>
-      expandBuyerDirectoryPage(item, input.productName, input.targetCountry, input.targetCity),
+      expandBuyerDirectoryPage(item, input.productName, input.targetCountry, input.targetCity)
+        .then(leads => input.cityOnly ? leads.filter(lead => lead.cityMatch === 'MATCHED') : leads),
     ),
   );
   const rfqUrls = new Set<string>();
@@ -1280,6 +1329,7 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
   const resultBuyerIds: string[] = [];
   let duplicatesCount = 0;
 
+  let remainingContactLookups = 4;
   for (const entry of candidatesToClassify) {
     const idx = entry.classificationInput.index;
     const classifiedCandidate = classified.get(idx);
@@ -1349,9 +1399,29 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       officialMeta = null;
     }
 
+    if (officialMeta && officialWebsite && officialMeta.contactPages?.length && remainingContactLookups > 0) {
+      remainingContactLookups--;
+      officialMeta = await extractPublicContacts(officialWebsite, officialMeta, Boolean(input.targetCity));
+    }
+
     const companyName = classifiedCandidate.companyName.trim().slice(0, 140);
     const businessEmail = officialMeta?.emails[0] ?? null;
     const publicPhone = officialMeta?.phones[0] ?? null;
+
+    const locationEvidence = [sourceEvidence, officialMeta?.locationText, officialMeta?.pageTextExcerpt].filter(Boolean).join(' ');
+    const evidencedCompanyCity = input.targetCity && hasExplicitCompanyCityEvidence(locationEvidence, input.targetCity)
+      ? input.targetCity.trim() : null;
+    if (input.cityOnly && !evidencedCompanyCity) {
+      const reason = 'Company location in ' + input.targetCity + ' could not be confirmed.';
+      queryDiagnostic.exclusionReasons[reason] = (queryDiagnostic.exclusionReasons[reason] ?? 0) + 1;
+      excludedCandidates.push({
+        title: entry.item.title, companyName, sourceUrl: entry.item.url, officialWebsite,
+        entityType: classifiedCandidate.entityType, buyerSuitability: classifiedCandidate.buyerSuitability,
+        confidenceScore: classifiedCandidate.confidenceScore, exclusionReason: reason,
+        evidence: 'This search requires explicit local office, warehouse or address evidence.',
+      });
+      continue;
+    }
 
     const dup = await findDuplicateBuyer({
       companyName,
@@ -1372,10 +1442,6 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
       resultBuyerIds.push(dup.id);
       continue;
     }
-
-    const evidencedCompanyCity = input.targetCity && hasExplicitCompanyCityEvidence(sourceEvidence, input.targetCity)
-      ? input.targetCity.trim()
-      : null;
 
     const buyer = await prisma.buyer.create({
       data: {
@@ -1400,6 +1466,8 @@ export async function runBuyerDiscovery(input: DiscoveryQueryInput) {
           pageDescription: officialMeta?.description ?? null,
           allEmails: officialMeta?.emails ?? [],
           allPhones: officialMeta?.phones ?? [],
+          emailSource: officialMeta?.emailSource ?? null,
+          phoneSource: officialMeta?.phoneSource ?? null,
           httpStatus: officialMeta?.httpStatus ?? null,
           evidenceProvenance: {
             sourceUrl: entry.item.url,

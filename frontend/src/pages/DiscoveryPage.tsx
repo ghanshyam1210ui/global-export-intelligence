@@ -4,6 +4,8 @@ import { apiRequest } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 interface BuyerItem {
+  city?: string | null;
+  rawExtractedData?: { emailSource?: string; phoneSource?: string } | null;
   id: string;
   companyName: string;
   country: string;
@@ -125,7 +127,7 @@ interface DiscoveryDiagnostics {
   final: { qualified: number; potential: number; rfqs: number; excluded: number };
 }
 interface DiscoveryResult {
-  search?: { status: string; buyerType?: string };
+  search?: { status: string; buyerType?: string; city?: string; cityOnly?: boolean };
   providerUsed: string;
   duplicatesCount: number;
   errorMessage: string | null;
@@ -164,6 +166,8 @@ interface SearchHistoryItem {
 }
 
 interface ExtractedMeta {
+  emailSource?: string;
+  phoneSource?: string;
   url: string;
   title: string | null;
   description: string | null;
@@ -195,6 +199,13 @@ interface AuditReport {
   }>;
 }
 
+function ContactSources({ data }: { data: BuyerItem['rawExtractedData'] }) {
+  return <div className="flex gap-3 text-xs text-blue-700">
+    {data?.emailSource && /^https?:\/\//i.test(data.emailSource) && <a href={data.emailSource} target="_blank" rel="noreferrer" className="underline">Email source</a>}
+    {data?.phoneSource && /^https?:\/\//i.test(data.phoneSource) && <a href={data.phoneSource} target="_blank" rel="noreferrer" className="underline">Phone source</a>}
+  </div>;
+}
+
 export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'extraction' | 'history' }) {
   const { user } = useAuth();
   const canWrite = user?.role === 'ADMIN' || user?.role === 'MEMBER';
@@ -202,6 +213,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
   const [productName, setProductName] = useState('');
   const [productCategory, setProductCategory] = useState('');
   const [targetCountry, setTargetCountry] = useState('');
+  const [cityOnly, setCityOnly] = useState(false);
   const [targetCity, setTargetCity] = useState('');
   const [buyerType, setBuyerType] = useState('IMPORTER');
   const [industry, setIndustry] = useState('');
@@ -249,7 +261,8 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
           productName,
           productCategory: productCategory || undefined,
           targetCountry,
-          targetCity: targetCity || undefined,
+          targetCity: targetCity.trim() || undefined,
+          cityOnly: Boolean(targetCity.trim() && cityOnly),
           buyerType,
           industry: industry || undefined,
           keywords: keywords
@@ -258,7 +271,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
             .filter(Boolean),
         }),
       });
-      setResult({ ...data, search: { status: data.search?.status ?? 'COMPLETED', buyerType } });
+      setResult({ ...data, search: { status: data.search?.status ?? 'COMPLETED', buyerType, city: targetCity.trim(), cityOnly } });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Discovery failed');
     } finally {
@@ -334,6 +347,7 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
             <div><span className="font-semibold">Public Emails:</span> {extracted.emails.length ? extracted.emails.join(', ') : 'None found'}</div>
             <div><span className="font-semibold">Public Phones:</span> {extracted.phones.length ? extracted.phones.join(', ') : 'None found'}</div>
             <div><span className="font-semibold">LinkedIn:</span> {extracted.linkedinUrl || 'None found'}</div>
+            <ContactSources data={extracted} />
             {extracted.error && <div className="text-rose-600">Error: {extracted.error}</div>}
           </div>
         )}
@@ -455,10 +469,19 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
           <input
             type="text"
             value={targetCity}
-            onChange={(e) => setTargetCity(e.target.value)}
+            onChange={(e) => { setTargetCity(e.target.value); if (!e.target.value.trim()) setCityOnly(false); }}
             placeholder="e.g., Chicago, Hamburg, Dubai"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
+          {targetCity.trim() && (
+            <div className="mt-2 space-y-1 text-xs text-slate-600">
+              <label className="flex items-center gap-2 font-medium text-slate-800">
+                <input type="checkbox" checked={cityOnly} onChange={e => setCityOnly(e.target.checked)} />
+                Only this city
+              </label>
+              <p>{cityOnly ? 'Require local address or company location evidence before saving.' : 'Also include country-wide results. Unconfirmed cities are flagged.'}</p>
+            </div>
+          )}
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">Buyer Type</label>
@@ -547,6 +570,11 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
               </div>
             </div>
 
+            {result.search?.city && (
+              <p className="text-sm text-slate-700">
+                {result.search.cityOnly ? 'City only' : 'Country-wide search'} · {result.buyers.filter(b => b.city?.toLowerCase() === result.search?.city?.toLowerCase()).length} of {result.buyers.length} saved records have location evidence for {result.search.city}.
+              </p>
+            )}
             {result.errorMessage && (
               <div className="rounded bg-amber-50 p-2 text-xs text-amber-800">{result.errorMessage}</div>
             )}
@@ -677,8 +705,10 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                           </span>
                         </div>
                         <div className="text-xs text-slate-500">
-                          {buyer.country} • {buyer.businessEmail || 'No public email'} • {buyer.publicPhone || 'No public phone'}
+                          {buyer.city ? buyer.city + ', ' : ''}{buyer.country} • {buyer.businessEmail || 'No public email'} • {buyer.publicPhone || 'No public phone'}
                         </div>
+                        {result.search?.city && !buyer.city && <p className="text-xs font-medium text-amber-800">Country-wide match · {result.search.city} location unconfirmed</p>}
+                        <ContactSources data={buyer.rawExtractedData} />
                         {classification.evidence && (
                           <p className="mt-1 text-xs text-slate-600">{classification.evidence}</p>
                         )}
@@ -714,8 +744,10 @@ export function DiscoveryPage({ mode = 'discovery' }: { mode?: 'discovery' | 'ex
                           </span>
                         </div>
                         <div className="text-xs text-slate-500">
-                          {buyer.country} • {buyer.businessEmail || 'No public email'} • {buyer.publicPhone || 'No public phone'}
+                          {buyer.city ? buyer.city + ', ' : ''}{buyer.country} • {buyer.businessEmail || 'No public email'} • {buyer.publicPhone || 'No public phone'}
                         </div>
+                        {result.search?.city && !buyer.city && <p className="text-xs font-medium text-amber-800">Country-wide match · {result.search.city} location unconfirmed</p>}
+                        <ContactSources data={buyer.rawExtractedData} />
                         {classification.evidence && (
                           <p className="mt-1 text-xs text-slate-600">{classification.evidence}</p>
                         )}

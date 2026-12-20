@@ -92,11 +92,14 @@ export function IntegrationsPage() {
   const canManageGmail = user?.role === 'ADMIN' || user?.role === 'MEMBER';
   const canTestPlatform = user?.role === 'ADMIN';
   const [items, setItems] = useState<IntegrationItem[]>([]);
+  const [gmailVerified, setGmailVerified] = useState<boolean | null>(null);
+  const [checking, setChecking] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<string | null>(null);
 
   const load = async () => {
-    const data = await apiRequest<IntegrationItem[]>('/integrations');
-    setItems(data);
+    try {
+      setItems(await apiRequest<IntegrationItem[]>('/integrations'));
+    } catch { setTestResult('Integrations could not be loaded. Refresh the page to retry.'); }
   };
 
   useEffect(() => {
@@ -104,15 +107,18 @@ export function IntegrationsPage() {
   }, []);
 
   const testConnection = async (providerKey: string) => {
+    setChecking(providerKey);
+    setTestResult(null);
     try {
       const res = await apiRequest<{ providerKey: string; ok: boolean; message: string }>(`/integrations/${providerKey}/test`, {
         method: 'POST',
       });
-      setTestResult(`${res.providerKey}: ${res.message}`);
+      if (providerKey === 'gmail_oauth') setGmailVerified(res.ok);
+      setTestResult(res.message);
       void load();
     } catch (err) {
       setTestResult(err instanceof Error ? err.message : 'Request failed. Please retry.');
-    }
+    } finally { setChecking(null); }
   };
 
   const connectGmail = async () => {
@@ -127,6 +133,8 @@ export function IntegrationsPage() {
   const disconnectGmail = async () => {
     try {
       await apiRequest('/integrations/gmail/disconnect', { method: 'POST' });
+      setGmailVerified(null);
+      setTestResult('Gmail disconnected.');
       void load();
     } catch (err) {
       setTestResult(err instanceof Error ? err.message : 'Request failed. Please retry.');
@@ -140,7 +148,7 @@ export function IntegrationsPage() {
         <p className="text-sm text-slate-500">Manage and test connections for Gemini AI, Gmail OAuth 2.0, PostgreSQL, Redis, and discovery providers.</p>
       </div>
 
-      {testResult && <div className="rounded-lg bg-slate-100 p-3 text-sm text-slate-800">{testResult}</div>}
+      {testResult && <div role="status" className="rounded-lg bg-slate-100 p-3 text-sm text-slate-800">{testResult}</div>}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {items.map((item) => (
@@ -153,13 +161,17 @@ export function IntegrationsPage() {
                 </div>
                 <div className="text-xs text-slate-500">{item.category}</div>
               </div>
-              <div className="flex gap-1.5 text-[11px] font-semibold">
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
                 <span className={`rounded-full px-2 py-0.5 ${item.isConfigured ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}`}>
                   {item.isConfigured ? 'Configured' : 'Not Configured'}
                 </span>
-                <span className={`rounded-full px-2 py-0.5 ${item.isConnected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                {item.providerKey === 'gmail_oauth' && item.isConnected ? (
+                  <span className={`rounded-full px-2 py-0.5 ${gmailVerified ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+                    {gmailVerified === null ? 'Linked · untested' : gmailVerified ? 'Account verified' : 'Check failed'}
+                  </span>
+                ) : <span className={`rounded-full px-2 py-0.5 ${item.isConnected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
                   {item.isConnected ? 'Connected' : 'Disconnected'}
-                </span>
+                </span>}
               </div>
             </div>
 
@@ -169,14 +181,14 @@ export function IntegrationsPage() {
                 : 'No connection check recorded'}</p>
             )}
             {item.gmailAccount?.isConnected && (
-              <div className="text-xs text-emerald-700">Connected account: {item.gmailAccount.emailAddress}</div>
+              <div className="text-xs text-emerald-700">Linked account · {item.gmailAccount.emailAddress}</div>
             )}
             {item.lastError && <div className="text-xs text-rose-600">{item.lastError}</div>}
 
             <div className="flex items-center gap-2 pt-1">
-              {(item.providerKey === 'gmail_oauth' ? canManageGmail : canTestPlatform) && <button onClick={() => void testConnection(item.providerKey)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50">
+              {(item.providerKey === 'gmail_oauth' ? canManageGmail : canTestPlatform) && <button disabled={checking !== null} onClick={() => void testConnection(item.providerKey)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50">
                 <RefreshCw className="h-3.5 w-3.5" />
-                Test Connection
+                {checking === item.providerKey ? 'Checking…' : 'Test Connection'}
               </button>}
               {canManageGmail && item.providerKey === 'gmail_oauth' && item.isConfigured && (
                 item.gmailAccount?.isConnected ? (
@@ -197,10 +209,50 @@ export function IntegrationsPage() {
   );
 }
 
+function RecoveryCodePanel() {
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [recovery, setRecovery] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [error, setError] = useState('');
+
+  async function generate(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const saved = await apiRequest<{ code: string; expiresAt: string }>('/auth/recovery-code', {
+        method: 'POST', body: JSON.stringify({ currentPassword: password }),
+      });
+      setRecovery(saved);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not prepare a recovery code.');
+    } finally {
+      setPassword('');
+      setBusy(false);
+    }
+  }
+
+  return <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 text-sm">
+    <h2 className="font-bold text-slate-900">Offline recovery code</h2>
+    <p className="text-xs text-slate-600">Use this once under Forgot password if you lose access. Generating a new code replaces the old one. Changing your password invalidates it.</p>
+    {recovery ? <div className="space-y-2">
+      <p>Save this privately in your password manager. It will not be shown again. Valid until {new Date(recovery.expiresAt).toLocaleDateString()}.</p>
+      <code className="block select-all break-all rounded bg-slate-100 p-3">{recovery.code}</code>
+      <button onClick={() => setRecovery(null)} className="font-medium text-blue-700">I saved it, hide code</button>
+    </div> : <form onSubmit={generate} className="space-y-3">
+      <input aria-label="Confirm current password for recovery" placeholder="Confirm current password" autoComplete="current-password" required type="password"
+        value={password} onChange={e => setPassword(e.target.value)} className="w-full rounded-lg border px-3 py-2" />
+      {error && <p role="alert" className="text-rose-700">{error}</p>}
+      <button type="submit" disabled={busy} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">{busy ? 'Preparing…' : 'Generate recovery code'}</button>
+    </form>}
+  </section>;
+}
+
 export function SettingsPage() {
   const { user, refreshUser } = useAuth();
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [companyName, setCompanyName] = useState(user?.companyName || '');
+  const [passwordRevision, setPasswordRevision] = useState(0);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [sessions, setSessions] = useState<Array<{ id: string; userAgent: string | null; ipAddress: string | null; isCurrent: boolean; createdAt: string }>>([]);
@@ -243,6 +295,7 @@ export function SettingsPage() {
       });
       setCurrentPassword('');
       setNewPassword('');
+      setPasswordRevision(n => n + 1);
       setMsg('Password updated successfully.');
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Failed to update password');
@@ -276,6 +329,8 @@ export function SettingsPage() {
         </div>
         <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white">Save Changes</button>
       </form>
+
+      <RecoveryCodePanel key={passwordRevision} />
 
       <form onSubmit={handlePasswordChange} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="text-sm font-bold text-slate-900">Change Password</h2>

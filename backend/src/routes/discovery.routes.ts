@@ -5,7 +5,7 @@ import type { VerificationStatus } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
-import { extractCompanyMetadataFromUrl, runBuyerDiscovery } from '../services/discovery.service.js';
+import { extractPublicContacts, runBuyerDiscovery } from '../services/discovery.service.js';
 import { auditExistingDiscoveryRecords } from '../services/discovery-audit.service.js';
 import { normalizeWebsiteUrl } from '../utils/normalize.js';
 import { BadRequestError } from '../utils/errors.js';
@@ -17,13 +17,14 @@ const discoverySchema = z.object({
   productCategory: z.string().max(120).optional(),
   targetCountry: z.string().trim().min(2).max(100),
   targetCity: z.string().trim().max(100).optional(),
+  cityOnly: z.boolean().optional(),
   buyerType: z
     .enum(['IMPORTER', 'WHOLESALER', 'DISTRIBUTOR', 'RETAILER', 'MANUFACTURER', 'TRADING_COMPANY', 'PROCUREMENT_COMPANY'])
     .optional(),
   industry: z.string().max(120).optional(),
   keywords: z.array(z.string()).optional(),
   maxResults: z.number().int().min(1).max(30).optional(),
-});
+}).refine(input => !input.cityOnly || Boolean(input.targetCity), { message: 'Enter a target city for a city-only search.' });
 
 const extractUrlSchema = z.object({
   url: z.string().min(4).max(500),
@@ -53,7 +54,7 @@ router.post('/extract', requireAuth, requireRole('ADMIN', 'MEMBER'), validateBod
   if (!normalized) {
     throw new BadRequestError('Invalid website URL');
   }
-  const metadata = await extractCompanyMetadataFromUrl(normalized);
+  const metadata = await extractPublicContacts(normalized);
   res.json({
     success: true,
     data: {
