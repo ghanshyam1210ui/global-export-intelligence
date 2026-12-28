@@ -1,0 +1,4 @@
+CREATE TABLE "ReportContent" (
+    "reportId" TEXT PRIMARY KEY REFERENCES "Report"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "bytes" BYTEA NOT NULL
+);

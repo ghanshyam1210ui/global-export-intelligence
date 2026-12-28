@@ -258,31 +258,38 @@ export async function generateReport(input: GenerateReportInput) {
 
   const dataset = await fetchReportDataset(input);
 
-  if (input.format === 'PDF') {
-    await writePdfFile(filePath, title, dataset.summary, dataset.columns, dataset.rows, input.searchParameters);
-  } else if (input.format === 'XLSX') {
-    await writeXlsxFile(filePath, title, dataset.summary, dataset.columns, dataset.rows);
-  } else {
-    const csvContent = stringify([dataset.columns, ...dataset.rows.map((row) => row.map(safeSpreadsheetCell))]);
-    fs.writeFileSync(filePath, csvContent, 'utf-8');
+  const persistBytes = env.GEI_REPORT_STORAGE === 'postgres';
+  let report;
+  try {
+    if (input.format === 'PDF') {
+      await writePdfFile(filePath, title, dataset.summary, dataset.columns, dataset.rows, input.searchParameters);
+    } else if (input.format === 'XLSX') {
+      await writeXlsxFile(filePath, title, dataset.summary, dataset.columns, dataset.rows);
+    } else {
+      const csvContent = stringify([dataset.columns, ...dataset.rows.map((row) => row.map(safeSpreadsheetCell))]);
+      fs.writeFileSync(filePath, csvContent, 'utf-8');
+    }
+
+    const stats = fs.statSync(filePath);
+
+    report = await prisma.report.create({
+      data: {
+        userId: input.userId,
+        title,
+        reportType: input.reportType,
+        format: input.format,
+        filePath: persistBytes ? '' : filePath,
+        ...(persistBytes ? { content: { create: { bytes: new Uint8Array(await fs.promises.readFile(filePath)) } } } : {}),
+        fileName,
+        fileSizeBytes: stats.size,
+        searchParameters: (input.searchParameters ?? {}) as Prisma.InputJsonValue,
+        recordCount: dataset.rows.length,
+        summary: dataset.summary,
+      },
+    });
+  } finally {
+    if (persistBytes || !report) await fs.promises.rm(filePath, { force: true });
   }
-
-  const stats = fs.statSync(filePath);
-
-  const report = await prisma.report.create({
-    data: {
-      userId: input.userId,
-      title,
-      reportType: input.reportType,
-      format: input.format,
-      filePath,
-      fileName,
-      fileSizeBytes: stats.size,
-      searchParameters: (input.searchParameters ?? {}) as Prisma.InputJsonValue,
-      recordCount: dataset.rows.length,
-      summary: dataset.summary,
-    },
-  });
 
   await prisma.notification.create({
     data: {

@@ -49,8 +49,8 @@ router.post('/generate', requireAuth, requireRole('ADMIN', 'MEMBER'), validateBo
 });
 
 router.get('/:id/download', requireAuth, async (req, res) => {
-  const report = await prisma.report.findFirst({ where: { id: String(req.params.id), userId: req.user!.id } });
-  if (!report || !fs.existsSync(report.filePath)) {
+  const report = await prisma.report.findFirst({ where: { id: String(req.params.id), userId: req.user!.id }, include: { content: true } });
+  if (!report || (!report.content && !fs.existsSync(report.filePath))) {
     throw new NotFoundError('Report file not found');
   }
   const mimeMap: Record<string, string> = {
@@ -60,6 +60,10 @@ router.get('/:id/download', requireAuth, async (req, res) => {
   };
   res.setHeader('Content-Type', mimeMap[report.format] || 'application/octet-stream');
   res.setHeader('Content-Disposition', `attachment; filename="${report.fileName}"`);
+  if (report.content) {
+    res.end(Buffer.from(report.content.bytes));
+    return;
+  }
   fs.createReadStream(report.filePath).pipe(res);
 });
 
@@ -68,7 +72,7 @@ router.delete('/:id', requireAuth, requireRole('ADMIN', 'MEMBER'), async (req, r
   const report = await prisma.report.findFirst({ where: { id, userId: req.user!.id } });
   if (!report) throw new NotFoundError('Report not found');
 
-  if (fs.existsSync(report.filePath)) {
+  if (report.filePath && fs.existsSync(report.filePath)) {
     fs.unlinkSync(report.filePath);
   }
   await prisma.report.deleteMany({ where: { id, userId: req.user!.id } });

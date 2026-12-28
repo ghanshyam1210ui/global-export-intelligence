@@ -47,6 +47,10 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     } catch {
       // ignore json parse errors
     }
+    if (res.status === 404 && code === 'API_ERROR' && buildApiUrl(path) === '/api/auth/login') {
+      message = 'The sign-in service is unavailable. Please try again later.';
+      code = 'LOGIN_SERVICE_UNAVAILABLE';
+    }
     if (res.status === 401 && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('gei:unauthorized'));
     }

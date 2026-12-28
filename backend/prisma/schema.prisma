@@ -562,7 +562,14 @@ enum ReportType {
   EMAIL_CAMPAIGN
 }
 
+model ReportContent {
+  reportId String @id
+  report   Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  bytes    Bytes
+}
+
 model Report {
+  content          ReportContent?
   id               String       @id @default(cuid())
   userId           String?
   title            String

@@ -1,4 +1,5 @@
 import express from 'express';
+import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
@@ -101,6 +102,14 @@ export function createApp() {
   app.use('/api/market', marketRoutes);
   app.use('/api/reports', reportsRoutes);
   app.use('/api', adminRoutes);
+
+  if (env.GEI_SERVE_FRONTEND === 'true') {
+    const webRoot = fileURLToPath(new URL('../../frontend/dist/', import.meta.url));
+    app.use(express.static(webRoot, { index: false }));
+    app.get(/^(?!\/api(?:\/|$))[^.]*$/i, (_req, res) => {
+      res.sendFile('index.html', { root: webRoot });
+    });
+  }
 
   app.use((_req, res) => {
     res.status(404).json({

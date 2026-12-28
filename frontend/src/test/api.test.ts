@@ -52,6 +52,16 @@ describe('api client URL routing', () => {
     expect(init?.method).toBe('POST');
   });
 
+  it('explains a missing login service without treating it as a password error', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ status: 'error', code: 404, message: 'Application not found' }), { status: 404 }),
+    );
+    await expect(apiRequest('/auth/login', { method: 'POST' })).rejects.toMatchObject({
+      status: 404, code: 'LOGIN_SERVICE_UNAVAILABLE', message: expect.stringContaining('service is unavailable'),
+    });
+    await expect(apiRequest('/reports/missing')).rejects.toMatchObject({ status: 404, code: 'API_ERROR' });
+  });
+
   it('uses /api base and credentials: include in downloadFile', async () => {
     vi.stubEnv('VITE_API_URL', '=');
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(

@@ -201,6 +201,11 @@ describe('GEI Live PostgreSQL, Redis, Auth, CRM & Report Integration Tests', () 
       const reportId = gen.body.data.id as string;
       createdReportIds.push(reportId);
       expect(gen.body.data.fileSizeBytes).toBeGreaterThan(0);
+      expect(gen.body.data).not.toHaveProperty('content');
+      if (env.GEI_REPORT_STORAGE === 'postgres') {
+        expect(gen.body.data.filePath).toBe('');
+        expect(await prisma.reportContent.count({ where: { reportId } })).toBe(1);
+      }
 
       const dl = await agent
         .get(`/api/reports/${reportId}/download`)
