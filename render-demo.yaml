@@ -1,0 +1,44 @@
+# Temporary zero-cost deployment. Free Render Postgres expires in 30 days.
+# Export data before expiry. Never use this to overwrite production.
+databases:
+  - name: gei-data
+    plan: free
+    region: oregon
+    postgresMajorVersion: "17"
+    ipAllowList: []
+
+# Use a dedicated free workspace with no payment method. Never add a paid disk.
+services:
+  - type: keyvalue
+    name: gei-queue
+    region: oregon
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+  - type: web
+    name: gei-workspace
+    plan: free
+    runtime: node
+    region: oregon
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --include=dev --no-audit --no-fund && npm run prisma:generate && npm run build
+    startCommand: sh scripts/start-free.sh
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22.22.0"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: gei-data
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: gei-queue
+          type: keyvalue
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
