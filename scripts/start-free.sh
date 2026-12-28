@@ -10,6 +10,11 @@ export BACKEND_PUBLIC_URL="$RENDER_EXTERNAL_URL"
 export CORS_ORIGIN="${CORS_ORIGIN:-$FRONTEND_URL}"
 export GOOGLE_REDIRECT_URI="${GOOGLE_REDIRECT_URI:-$FRONTEND_URL/api/integrations/gmail/callback}"
 export GEI_SERVE_FRONTEND=true GEI_REPORT_STORAGE=postgres
-test -s ../frontend/dist/index.html
+export GEI_FRONTEND_RELEASE="${GEI_FRONTEND_RELEASE:-paper}"
+if [ "$GEI_FRONTEND_RELEASE" = paper ]; then
+  test -s ../frontend/releases/paper/index.html
+else
+  test -s ../frontend/dist/index.html
+fi
 ../node_modules/.bin/prisma migrate deploy
 exec node dist/index.js

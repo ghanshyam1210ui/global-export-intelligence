@@ -104,7 +104,10 @@ export function createApp() {
   app.use('/api', adminRoutes);
 
   if (env.GEI_SERVE_FRONTEND === 'true') {
-    const webRoot = fileURLToPath(new URL('../../frontend/dist/', import.meta.url));
+    const webRoot = fileURLToPath(new URL(
+      env.GEI_FRONTEND_RELEASE === 'paper' ? '../../frontend/releases/paper/' : '../../frontend/dist/',
+      import.meta.url,
+    ));
     app.use(express.static(webRoot, { index: false }));
     app.get(/^(?!\/api(?:\/|$))[^.]*$/i, (_req, res) => {
       res.sendFile('index.html', { root: webRoot });

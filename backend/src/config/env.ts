@@ -53,6 +53,7 @@ const envSchema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(''),
   SUPABASE_STORAGE_BUCKET: z.string().default('gei-reports'),
   GEI_REPORT_STORAGE: z.enum(['disk', 'postgres']).default('disk'),
+  GEI_FRONTEND_RELEASE: z.enum(['source', 'paper']).default('source'),
   GEI_SERVE_FRONTEND: z.enum(['true', 'false']).default('false'),
   REPORTS_DIR: z.string().default('./storage/reports'),
 });
